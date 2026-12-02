@@ -14,6 +14,10 @@ ok()    { echo -e "${GREEN}[+]${NC} $*"; }
 warn()  { echo -e "${YELLOW}[!]${NC} $*"; }
 die()   { echo -e "${RED}[x]${NC} $*" >&2; exit 1; }
 
+# ---------- temp workspace (guaranteed .json filenames + auto-cleanup) -------
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
 # ---------- privileges & OS check --------------------------------------------
 SUDO=""
 if [[ $EUID -ne 0 ]]; then
@@ -62,7 +66,7 @@ ok "Prerequisites installed."
 
 # ---------- 2. interactive prompts -------------------------------------------
 if [[ -z "${CF_DOMAIN:-}" ]]; then
-  read -rp "Enter your Cloudflare Domain (e.g., kingczin.me): " CF_DOMAIN
+  read -rp "Enter your Cloudflare Domain (e.g., kst.kingczin.me): " CF_DOMAIN
 fi
 [[ -n "${CF_DOMAIN:-}" ]] || die "CF_DOMAIN cannot be empty."
 
@@ -99,9 +103,8 @@ if [[ -n "${CF_CERT_FILE:-}" && -n "${CF_KEY_FILE:-}" ]]; then
 elif [[ -s "$CF_CERT" && -s "$CF_KEY" ]]; then
   ok "Existing Cloudflare Origin Certificate found at $CF_CERT_DIR (reusing)."
 else
-  TMP_CERT="$(mktemp)"
-  TMP_KEY="$(mktemp)"
-  trap 'rm -f "$TMP_CERT" "$TMP_KEY"' EXIT
+  TMP_CERT="${TMP_DIR}/origin.pem"
+  TMP_KEY="${TMP_DIR}/origin.key"
 
   echo
   info "Paste your Cloudflare Origin Certificate (ends with -----END CERTIFICATE-----):"
@@ -113,8 +116,6 @@ else
 
   $SUDO install -m 644 "$TMP_CERT" "$CF_CERT"
   $SUDO install -m 600 "$TMP_KEY" "$CF_KEY"
-  rm -f "$TMP_CERT" "$TMP_KEY"
-  trap - EXIT
 fi
 
 info "Validating Cloudflare Origin Certificate & Key..."
@@ -155,8 +156,7 @@ fi
 info "Writing Xray config to $XRAY_CONFIG..."
 $SUDO install -d -m 755 /usr/local/etc/xray
 
-TMP_XRAY="$(mktemp)"
-trap 'rm -f "$TMP_XRAY"' EXIT
+TMP_XRAY="${TMP_DIR}/config.json"
 
 jq -n \
   --argjson port "$XRAY_PORT" \
@@ -206,8 +206,6 @@ if ! $SUDO xray run -test -config "$TMP_XRAY" >/dev/null 2>&1; then
 fi
 
 $SUDO install -m 644 "$TMP_XRAY" "$XRAY_CONFIG"
-rm -f "$TMP_XRAY"
-trap - EXIT
 ok "Xray config validated and installed."
 
 # Save settings for add-user / del-user helpers
@@ -313,15 +311,13 @@ install_helper() {
     $SUDO install -m 755 "${SCRIPT_DIR}/${script_name}" "$bin_path"
     ok "Installed helper: $bin_path"
   else
-    local tmp_bin
-    tmp_bin="$(mktemp)"
+    local tmp_bin="${TMP_DIR}/${script_name}"
     if curl -fsSL "$raw_url" -o "$tmp_bin"; then
       $SUDO install -m 755 "$tmp_bin" "$bin_path"
       ok "Installed helper: $bin_path"
     else
       warn "Could not fetch ${script_name} from GitHub (skipping ${bin_path})."
     fi
-    rm -f "$tmp_bin"
   fi
 }
 
