@@ -46,17 +46,61 @@ bash <(curl -fsSL https://raw.githubusercontent.com/poVvisal/kingstealth/main/se
 
 Works as root or as a non-root user with `sudo`.
 
-Re-running `setup.sh` preserves existing users, paths, and certificates.
+Re-running `setup.sh` preserves existing users, paths, certificates, and WARP mode.
+
+### Hide Origin IP Behind Cloudflare WARP (`--warp`)
+
+To route Xray's outbound traffic through a local Cloudflare WARP SOCKS5 proxy (`127.0.0.1:40000`) so destination sites only see a Cloudflare IP instead of your EC2 IP:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/poVvisal/kingstealth/main/setup.sh) --warp
+```
+
+- Uses official `warp-cli` in local `proxy` mode (zero SSH lockout risk).
+- Verifies `warp=on` before updating Xray config so your EC2 IP is never silently leaked.
+- Adds a systemd drop-in (`/etc/systemd/system/xray.service.d/warp.conf`) so `xray` starts after `warp-svc` on reboot.
+- Persists `ENABLE_WARP` and `WARP_PORT` in `settings.env` across re-runs.
+- Pass `--warp-port <port>` to use a custom local port, or `--no-warp` to switch back to direct egress and stop `warp-svc`.
+
+### Lock Port 443 Strictly to Cloudflare IPs (`--cf-firewall`)
+
+To lock EC2 TCP port `443` via UFW so only Cloudflare's published IPv4 (and IPv6, when enabled) ranges can reach Nginx—combinable with `--warp`:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/poVvisal/kingstealth/main/setup.sh) --warp --cf-firewall
+```
+
+Or run the installed helper directly at any time:
+
+```bash
+# Apply/sync Cloudflare IPs to UFW + enable weekly auto-refresh timer
+vless-cf-firewall
+
+# Inspect current rule count & timer schedule
+vless-cf-firewall --status
+
+# Restrict SSH to a specific IP/CIDR or skip IPv6 / weekly timer
+vless-cf-firewall --ssh-from 203.0.113.10/32 --ipv4-only --no-auto-update
+
+# Remove Cloudflare UFW rules & weekly timer (keeps UFW and SSH intact)
+vless-cf-firewall --reset
+```
+
+- Auto-detects your active SSH port(s) and ensures SSH is allowed **before** enabling UFW.
+- Validates fetched Cloudflare CIDR lists before modifying any existing UFW rules, prunes stale CIDRs with zero downtime, and removes broad `443/tcp Anywhere` rules.
+- Persists `ENABLE_CF_FIREWALL` in `settings.env` (pass `--no-cf-firewall` to `setup.sh` to undo).
 
 ### Non-interactive / Pre-populated Certificate Files
 
-You can provide the Cloudflare domain, Edge IP, certificate, and private key through environment variables:
+You can provide the Cloudflare domain, Edge IP, certificate, private key, WARP, and firewall toggles through environment variables:
 
 ```bash
 CF_DOMAIN=kingczin.me \
 CF_EDGE_IP=172.64.151.167 \
 CF_CERT_FILE=/tmp/origin.pem \
 CF_KEY_FILE=/tmp/origin.key \
+ENABLE_WARP=true \
+ENABLE_CF_FIREWALL=true \
 bash <(curl -fsSL https://raw.githubusercontent.com/poVvisal/kingstealth/main/setup.sh)
 ```
 
@@ -92,9 +136,12 @@ Import the generated `vless://` link directly, or configure the connection manua
 
 ## 👥 Managing Users
 
-The setup script installs the following command:
+The setup script installs the following commands:
 
 - `vless-add-user`
+- `vless-del-user`
+
+When a user has a label (e.g., `alice`), the generated `vless://` link uses `#alice` as its title (falling back to `#AWS-VLESS-XHTTP-CF` for unlabeled users).
 
 ### Add a User
 
@@ -116,7 +163,7 @@ CF_EDGE_IP=104.16.125.32 vless-add-user alice-backup
 vless-add-user
 ```
 
-### 1. Day-to-day commands (on EC2)
+### Day-to-day Commands (on EC2)
 
 | Goal | Command |
 | --- | --- |
@@ -124,6 +171,8 @@ vless-add-user
 | **Dump all `vless://` links** | `vless-del-user --links` |
 | **Delete by label** | `vless-del-user alice` |
 | **Delete by UUID** | `vless-del-user 3ab3a966-...` |
+| **Delete without prompt** | `vless-del-user alice --yes` |
+| **Allow deleting last user** | `vless-del-user alice --force` |
 | **Links w/ backup Edge IP** | `CF_EDGE_IP=104.16.125.32 vless-del-user --links` |
 
 ---
@@ -146,12 +195,26 @@ Check service status:
 
 ```bash
 sudo systemctl status xray nginx
+# If --warp is enabled:
+sudo systemctl status warp-svc
 ```
 
 Check listening ports:
 
 ```bash
-sudo ss -tlnp | grep -E ':(443|10000)'
+sudo ss -tlnp | grep -E ':(443|10000|40000)'
+```
+
+Verify Cloudflare WARP egress (when `--warp` is enabled):
+
+```bash
+curl -s --socks5-hostname 127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace | grep -E 'ip=|warp='
+```
+
+Check Cloudflare UFW firewall status (when `--cf-firewall` is enabled):
+
+```bash
+vless-cf-firewall --status
 ```
 
 Monitor Xray logs:
@@ -180,7 +243,7 @@ A `404` response on `/` is expected.
 
 ## 🗑️ Uninstall
 
-Run the uninstall script:
+Run the uninstall script (also removes Cloudflare WARP and Cloudflare UFW rules/timer if installed, while keeping UFW and SSH intact):
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/poVvisal/kingstealth/main/uninstall.sh)
@@ -206,6 +269,10 @@ Pass `--yes` or `-y` to skip confirmation.
        | HTTP 127.0.0.1:10000 (local only)
        ▼
 [Xray-core (VLESS + XHTTP, geoip:private -> blackhole)]
+       |
+       | (optional --warp) SOCKS5 127.0.0.1:40000
+       ▼
+[Cloudflare WARP (warp-svc) -> Cloudflare Egress IP]
 ```
 
 ---
@@ -232,6 +299,8 @@ GitHub: https://github.com/poVvisal/kingstealth
 |---|---|
 | Setup | https://raw.githubusercontent.com/poVvisal/kingstealth/main/setup.sh |
 | Add User | https://raw.githubusercontent.com/poVvisal/kingstealth/main/add-user.sh |
+| Delete / List Users | https://raw.githubusercontent.com/poVvisal/kingstealth/main/del-user.sh |
+| CF Port-443 Firewall | https://raw.githubusercontent.com/poVvisal/kingstealth/main/cf-firewall.sh |
 | Uninstall | https://raw.githubusercontent.com/poVvisal/kingstealth/main/uninstall.sh |
 
 ---

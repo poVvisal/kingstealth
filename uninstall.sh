@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # =============================================================================
 #  uninstall.sh
-#  Completely removes Xray-core, Nginx VLESS vhost, Cloudflare Origin Certs,
-#  BBR sysctl config, helper scripts, and saved state installed by setup.sh.
+#  Completely removes Xray-core, optional Cloudflare WARP, Nginx VLESS vhost,
+#  Cloudflare Origin Certs, BBR sysctl config, helper scripts, and saved state
+#  installed by setup.sh.
 #
 #  Usage:
 #    bash uninstall.sh [--yes]
@@ -20,8 +21,10 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [-y|--yes]
 
-Removes Xray-core, Nginx vless-xhttp site, /etc/ssl/cloudflare, BBR sysctl file,
-helper commands (vless-add-user, vless-del-user), and ~/.vless-config.
+Removes Xray-core, Cloudflare WARP (if installed), Cloudflare UFW rules &
+weekly sync timer (if installed), Nginx vless-xhttp site, /etc/ssl/cloudflare,
+BBR sysctl file, helper commands (vless-add-user, vless-del-user,
+vless-cf-firewall), and ~/.vless-config.
 
 Options:
   -y, --yes   Skip the confirmation prompt.
@@ -44,19 +47,41 @@ if [[ $EUID -ne 0 ]]; then
   SUDO="sudo"
 fi
 
+WARP_PRESENT=false
+if command -v warp-cli >/dev/null 2>&1 \
+  || dpkg -s cloudflare-warp >/dev/null 2>&1 \
+  || [[ -f /etc/apt/sources.list.d/cloudflare-client.list ]] \
+  || [[ -f /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg ]]; then
+  WARP_PRESENT=true
+fi
+
+CF_FW_PRESENT=false
+if [[ -e /usr/local/bin/vless-cf-firewall ]] \
+  || [[ -f /etc/systemd/system/vless-cf-firewall.timer ]] \
+  || [[ -f /etc/systemd/system/vless-cf-firewall.service ]] \
+  || (command -v ufw >/dev/null 2>&1 && $SUDO ufw status numbered 2>/dev/null | grep -q '# kingstealth-cf'); then
+  CF_FW_PRESENT=true
+fi
+
 echo
 echo "=============================================================="
 echo -e "${YELLOW} VLESS + XHTTP + Nginx Uninstaller${NC}"
 echo "=============================================================="
 echo " This will stop and remove:"
 echo "   - Xray-core service, binary, logs, and /usr/local/etc/xray"
+if [[ "$WARP_PRESENT" == true ]]; then
+  echo "   - Cloudflare WARP (warp-svc, cloudflare-warp package, apt repo & keyring)"
+fi
+if [[ "$CF_FW_PRESENT" == true ]]; then
+  echo "   - Cloudflare UFW 443 rules (kingstealth-cf) & weekly sync timer (SSH/UFW kept)"
+fi
 echo "   - Nginx config: /etc/nginx/sites-{available,enabled}/vless-xhttp.conf"
 echo "   - Cloudflare Origin Certs: /etc/ssl/cloudflare"
 echo "   - BBR sysctl drop-in: /etc/sysctl.d/99-vless-bbr.conf"
-echo "   - Helpers: /usr/local/bin/vless-add-user & vless-del-user"
+echo "   - Helpers: /usr/local/bin/vless-{add-user,del-user,cf-firewall}"
 echo "   - Saved state directory: ~/.vless-config"
 echo
-echo " Shared apt packages (nginx, curl, jq, openssl, uuid-runtime, qrencode)"
+echo " Shared apt packages (nginx, curl, jq, openssl, uuid-runtime, qrencode, ufw)"
 echo " will NOT be removed."
 echo "=============================================================="
 echo
@@ -103,6 +128,31 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 ok "Xray-core removed."
 
+# ---------- 1b. stop & remove Cloudflare WARP (if installed) -----------------
+if [[ "$WARP_PRESENT" == true ]]; then
+  info "Removing Cloudflare WARP..."
+  if command -v warp-cli >/dev/null 2>&1; then
+    $SUDO warp-cli --accept-tos disconnect >/dev/null 2>&1 || true
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl is-active --quiet warp-svc 2>/dev/null && $SUDO systemctl stop warp-svc || true
+    systemctl is-enabled --quiet warp-svc 2>/dev/null && $SUDO systemctl disable warp-svc >/dev/null 2>&1 || true
+  fi
+  if command -v apt-get >/dev/null 2>&1 && dpkg -s cloudflare-warp >/dev/null 2>&1; then
+    $SUDO apt-get purge -y -qq cloudflare-warp >/dev/null 2>&1 || warn "Failed to purge cloudflare-warp package."
+    $SUDO apt-get autoremove -y -qq >/dev/null 2>&1 || true
+  fi
+  $SUDO rm -f \
+    /etc/apt/sources.list.d/cloudflare-client.list \
+    /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+  $SUDO rm -rf /var/lib/cloudflare-warp
+  if command -v systemctl >/dev/null 2>&1; then
+    $SUDO systemctl daemon-reload || true
+    $SUDO systemctl reset-failed warp-svc 2>/dev/null || true
+  fi
+  ok "Cloudflare WARP removed."
+fi
+
 # ---------- 2. remove Nginx vhost & certs ------------------------------------
 $SUDO rm -f /etc/nginx/sites-enabled/vless-xhttp.conf /etc/nginx/sites-available/vless-xhttp.conf
 if command -v nginx >/dev/null 2>&1 && systemctl is-active --quiet nginx 2>/dev/null; then
@@ -115,14 +165,44 @@ fi
 $SUDO rm -rf /etc/ssl/cloudflare
 ok "Nginx vhost and Cloudflare Origin certs removed."
 
-# ---------- 3. remove BBR drop-in & helpers ----------------------------------
+# ---------- 3. remove Cloudflare UFW rules, timer, BBR drop-in & helpers -----
+if [[ "$CF_FW_PRESENT" == true ]]; then
+  info "Removing Cloudflare UFW rules and weekly sync timer (keeping UFW & SSH intact)..."
+  if [[ -x /usr/local/bin/vless-cf-firewall ]]; then
+    $SUDO /usr/local/bin/vless-cf-firewall --reset || warn "vless-cf-firewall --reset errored; cleaning up manually."
+  else
+    if command -v ufw >/dev/null 2>&1; then
+      CF_RULE_NUMS="$($SUDO ufw status numbered 2>/dev/null | awk '
+        index($0, "# kingstealth-cf") > 0 && /^\[[[:space:]]*[0-9]+\]/ {
+          n = $0
+          sub(/^\[[[:space:]]*/, "", n)
+          sub(/\].*$/, "", n)
+          print n
+        }' | sort -nr || true)"
+      for num in $CF_RULE_NUMS; do
+        $SUDO ufw --force delete "$num" >/dev/null || true
+      done
+      $SUDO ufw status 2>/dev/null | grep -q '^Status: active' && $SUDO ufw reload >/dev/null || true
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+      $SUDO systemctl disable --now vless-cf-firewall.timer >/dev/null 2>&1 || true
+    fi
+    $SUDO rm -f /etc/systemd/system/vless-cf-firewall.timer /etc/systemd/system/vless-cf-firewall.service
+    if command -v systemctl >/dev/null 2>&1; then
+      $SUDO systemctl daemon-reload || true
+      $SUDO systemctl reset-failed vless-cf-firewall.service vless-cf-firewall.timer 2>/dev/null || true
+    fi
+  fi
+  ok "Cloudflare firewall rules and timer removed."
+fi
+
 if [[ -f /etc/sysctl.d/99-vless-bbr.conf ]]; then
   $SUDO rm -f /etc/sysctl.d/99-vless-bbr.conf
   $SUDO sysctl --system >/dev/null 2>&1 || true
   ok "Removed BBR sysctl config."
 fi
 
-for bin in /usr/local/bin/vless-add-user /usr/local/bin/vless-del-user; do
+for bin in /usr/local/bin/vless-add-user /usr/local/bin/vless-del-user /usr/local/bin/vless-cf-firewall; do
   if [[ -e "$bin" || -L "$bin" ]]; then
     $SUDO rm -f "$bin"
     ok "Removed $bin."

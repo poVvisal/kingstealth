@@ -25,7 +25,8 @@ print the vless:// XHTTP+TLS import link + QR code.
 
 Arguments:
   label          Optional user label (e.g., alice). Stored as "email" in Xray
-                 config and appended to the remark (#AWS-VLESS-XHTTP-CF-<label>).
+                 config and used as the link title (#<label>, or
+                 #AWS-VLESS-XHTTP-CF when unlabeled).
 
 Environment overrides:
   CF_DOMAIN      Override Cloudflare domain / SNI / Host header.
@@ -108,14 +109,15 @@ if [[ -n "$USER_LABEL" ]]; then
 fi
 
 NEW_UUID="$(uuidgen)"
-TMP_CONFIG="$(mktemp)"
-trap 'rm -f "$TMP_CONFIG"' EXIT
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+TMP_CONFIG="${TMP_DIR}/config.json"
 
 if [[ -n "$USER_LABEL" ]]; then
   $SUDO jq --arg id "$NEW_UUID" --arg email "$USER_LABEL" \
     '.inbounds[0].settings.clients += [{"id": $id, "flow": "", "email": $email}]' \
     "$XRAY_CONFIG" > "$TMP_CONFIG"
-  REMARK="AWS-VLESS-XHTTP-CF-${USER_LABEL}"
+  REMARK="${USER_LABEL}"
 else
   $SUDO jq --arg id "$NEW_UUID" \
     '.inbounds[0].settings.clients += [{"id": $id, "flow": ""}]' \
