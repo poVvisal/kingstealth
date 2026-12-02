@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  setup.sh
+#  setup.sh (poVvisal/kingstealth)
 #  VLESS + XHTTP + TLS (Cloudflare Full Strict + Nginx + Xray-core + BBR)
 #  Works as root or non-root user with sudo on Debian/Ubuntu.
 # =============================================================================
@@ -26,6 +26,7 @@ command -v apt-get >/dev/null 2>&1 || die "This script targets Debian/Ubuntu (ap
 REAL_USER="${SUDO_USER:-$USER}"
 REAL_HOME="$(getent passwd "$REAL_USER" \vert{} cut -d: -f6 \vert{}\vert{} echo "$HOME")"
 
+REPO_RAW_BASE="${REPO_RAW_BASE:-https://raw.githubusercontent.com/poVvisal/kingstealth/main}"
 XRAY_CONFIG="/usr/local/etc/xray/config.json"
 XRAY_SETTINGS="/usr/local/etc/xray/settings.env"
 CF_CERT_DIR="/etc/ssl/cloudflare"
@@ -135,7 +136,7 @@ fi
 
 # ---------- 5. preserve existing clients or generate initial UUID ------------
 EXISTING_CLIENTS="[]"
-if [[ -f "$XRAY_CONFIG" ]]; then
+if $SUDO test -f "$XRAY_CONFIG"; then
   EXISTING_CLIENTS="$($SUDO jq -c '.inbounds[0].settings.clients // []' "$XRAY_CONFIG" 2>/dev/null || echo '[]')"
 fi
 
@@ -203,7 +204,11 @@ if ! $SUDO xray run -test -config "$TMP_XRAY" >/dev/null 2>&1; then
   die "Xray config validation failed. Existing config was NOT modified."
 fi
 
-$SUDO install -m 644 "$TMP_XRAY" "$XRAY_CONFIG"
+if getent group xray >/dev/null 2>&1; then
+  $SUDO install -o root -g xray -m 640 "$TMP_XRAY" "$XRAY_CONFIG"
+else
+  $SUDO install -m 644 "$TMP_XRAY" "$XRAY_CONFIG"
+fi
 rm -f "$TMP_XRAY"
 trap - EXIT
 ok "Xray config validated and installed."
@@ -303,7 +308,7 @@ fi
 install_helper() {
   local script_name="$1"
   local bin_path="$2"
-  local raw_url="https://raw.githubusercontent.com/poVvisal/vless-bypass-ISP/main/${script_name}"
+  local raw_url="${REPO_RAW_BASE}/${script_name}"
 
   if [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/${script_name}" ]]; then
     $SUDO install -m 755 "${SCRIPT_DIR}/${script_name}" "$bin_path"
@@ -315,7 +320,7 @@ install_helper() {
       $SUDO install -m 755 "$tmp_bin" "$bin_path"
       ok "Installed helper: $bin_path"
     else
-      warn "Could not fetch ${script_name} from GitHub (skipping${bin_path})."
+      warn "Could not fetch ${script_name} from ${raw_url} (skipping${bin_path})."
     fi
     rm -f "$tmp_bin"
   fi
@@ -331,7 +336,7 @@ VLESS_URL="vless://${PRIMARY_UUID}@${CF_EDGE_IP}:443?encryption=none&security=tl
 
 echo
 echo "=============================================================="
-echo -e "${GREEN} VLESS + XHTTP + TLS (Nginx + CF) — Setup Complete${NC}"
+echo -e "${GREEN} KingStealth (VLESS + XHTTP + TLS) — Setup Complete${NC}"
 echo "=============================================================="
 echo " Origin public IP : ${PUBIP}"
 echo " Nginx TLS port   : 443 (Full Strict / CF Origin Cert)"
