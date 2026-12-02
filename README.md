@@ -60,7 +60,35 @@ bash <(curl -fsSL https://raw.githubusercontent.com/poVvisal/kingstealth/main/se
 - Verifies `warp=on` before updating Xray config so your EC2 IP is never silently leaked.
 - Adds a systemd drop-in (`/etc/systemd/system/xray.service.d/warp.conf`) so `xray` starts after `warp-svc` on reboot.
 - Persists `ENABLE_WARP` and `WARP_PORT` in `settings.env` across re-runs.
-- Pass `--warp-port <port>` to use a custom local port, or `--no-warp` to switch back to direct egress and stop `warp-svc`.
+- Pass `--warp-port <port>` to use a custom local port.
+
+#### Disable / Ditch WARP (`--no-warp`)
+
+If many sites block/CAPTCHA shared Cloudflare WARP exit IPs and you want to revert to direct EC2 egress on the same server (preserves all users, UUIDs, XHTTP path, certs, and `--cf-firewall` rules—no client `vless://` link changes needed):
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/poVvisal/kingstealth/main/setup.sh) --no-warp
+```
+
+This switches Xray back to `direct` outbound, removes the `xray.service.d/warp.conf` drop-in, disconnects WARP, stops/disables `warp-svc`, and saves `ENABLE_WARP=false` in `settings.env`.
+
+Optionally, purge the `cloudflare-warp` package from disk too (since `--no-warp` leaves it installed in case you re-enable it later):
+
+```bash
+sudo apt-get purge -y cloudflare-warp && sudo apt-get autoremove -y
+sudo rm -rf /var/lib/cloudflare-warp /etc/apt/sources.list.d/cloudflare-client.list /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+```
+
+#### Restart WARP Tunnel
+
+If traffic stalls completely while `--warp` is enabled, restart `warp-svc` and `xray`, then re-verify `warp=on`:
+
+```bash
+sudo systemctl restart warp-svc
+sudo warp-cli --accept-tos connect
+sudo systemctl restart xray
+curl -s --max-time 5 --socks5-hostname 127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace | grep -E 'ip=|warp='
+```
 
 ### Lock Port 443 Strictly to Cloudflare IPs (`--cf-firewall`)
 
@@ -188,6 +216,7 @@ vless-add-user
 | DNS resolution failed | Verify your Cloudflare A record, domain nameservers, and domain activation status. |
 | 404 on `/` via curl | Expected behavior! This indicates TLS, Cloudflare, and the Nginx decoy are working. |
 | Client connects, but no traffic | Ensure the client uses `mode=packet-up`, the exact `XHTTP_PATH`, and Xray-core v24.11+. |
+| Many sites blocked / CAPTCHAs / stalled with `--warp` | Shared Cloudflare WARP exit IPs are blocked by some sites, or `warp-svc` stalled. Restart WARP (`sudo systemctl restart warp-svc && sudo warp-cli --accept-tos connect && sudo systemctl restart xray`) or revert to direct egress with `setup.sh --no-warp` (no client link changes needed). |
 
 ### Quick Health Checks
 
