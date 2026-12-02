@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  setup.sh (poVvisal/kingstealth)
+#  setup.sh
 #  VLESS + XHTTP + TLS (Cloudflare Full Strict + Nginx + Xray-core + BBR)
 #  Works as root or non-root user with sudo on Debian/Ubuntu.
 # =============================================================================
@@ -9,10 +9,10 @@ set -euo pipefail
 
 # ---------- pretty output ----------------------------------------------------
 GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; CYAN='\033[0;36m'; NC='\033[0m'
-info()  { echo -e "${CYAN}[*]${NC}$*"; }
-ok()    { echo -e "${GREEN}[+]${NC}$*"; }
-warn()  { echo -e "${YELLOW}[!]${NC}$*"; }
-die()   { echo -e "${RED}[x]${NC}$*" >&2; exit 1; }
+info()  { echo -e "${CYAN}[*]${NC} $*"; }
+ok()    { echo -e "${GREEN}[+]${NC} $*"; }
+warn()  { echo -e "${YELLOW}[!]${NC} $*"; }
+die()   { echo -e "${RED}[x]${NC} $*" >&2; exit 1; }
 
 # ---------- privileges & OS check --------------------------------------------
 SUDO=""
@@ -24,9 +24,9 @@ fi
 command -v apt-get >/dev/null 2>&1 || die "This script targets Debian/Ubuntu (apt-get not found)."
 
 REAL_USER="${SUDO_USER:-$USER}"
-REAL_HOME="$(getent passwd "$REAL_USER" \vert{} cut -d: -f6 \vert{}\vert{} echo "$HOME")"
+REAL_HOME="$(awk -F: -v u="$REAL_USER" '$1 == u { print $6; exit }' /etc/passwd)"
+REAL_HOME="${REAL_HOME:-$HOME}"
 
-REPO_RAW_BASE="${REPO_RAW_BASE:-https://raw.githubusercontent.com/poVvisal/kingstealth/main}"
 XRAY_CONFIG="/usr/local/etc/xray/config.json"
 XRAY_SETTINGS="/usr/local/etc/xray/settings.env"
 CF_CERT_DIR="/etc/ssl/cloudflare"
@@ -56,7 +56,8 @@ fi
 
 # ---------- 1. prerequisites -------------------------------------------------
 info "Installing prerequisites..."
-$SUDO apt-get update -y -qq$SUDO apt-get install -y -qq curl ca-certificates openssl nginx uuid-runtime jq qrencode >/dev/null
+$SUDO apt-get update -y -qq
+$SUDO apt-get install -y -qq curl ca-certificates openssl nginx uuid-runtime jq qrencode >/dev/null
 ok "Prerequisites installed."
 
 # ---------- 2. interactive prompts -------------------------------------------
@@ -73,7 +74,7 @@ fi
 if [[ -z "${XHTTP_PATH:-}" ]]; then
   XHTTP_PATH="/cdn-assets-$(openssl rand -hex 4)"
 fi
-[[ "$XHTTP_PATH" == /* ]] \vert{}\vert{} XHTTP_PATH="/$XHTTP_PATH"
+[[ "$XHTTP_PATH" == /* ]] || XHTTP_PATH="/$XHTTP_PATH"
 
 # ---------- 3. Cloudflare Origin Certificate ---------------------------------
 read_pem_block() {
@@ -82,7 +83,7 @@ read_pem_block() {
   local line=""
   : > "$dest"
   while IFS= read -r line; do
-    line="${line\%$'\r'}"
+    line="${line%$'\r'}"
     printf '%s\n' "$line" >> "$dest"
     [[ "$line" == *"$end_marker"* ]] && break
   done
@@ -136,14 +137,14 @@ fi
 
 # ---------- 5. preserve existing clients or generate initial UUID ------------
 EXISTING_CLIENTS="[]"
-if $SUDO test -f "$XRAY_CONFIG"; then
+if [[ -f "$XRAY_CONFIG" ]]; then
   EXISTING_CLIENTS="$($SUDO jq -c '.inbounds[0].settings.clients // []' "$XRAY_CONFIG" 2>/dev/null || echo '[]')"
 fi
 
 if [[ "$EXISTING_CLIENTS" != "[]" && -n "$EXISTING_CLIENTS" ]]; then
-  CLIENT_COUNT="$(printf '\%s' "$EXISTING_CLIENTS" | jq 'length')"
-  PRIMARY_UUID="$(printf '\%s' "$EXISTING_CLIENTS" | jq -r '.[0].id')"
-  ok "Preserving ${CLIENT_COUNT} existing user(s) from$XRAY_CONFIG."
+  CLIENT_COUNT="$(printf '%s' "$EXISTING_CLIENTS" | jq 'length')"
+  PRIMARY_UUID="$(printf '%s' "$EXISTING_CLIENTS" | jq -r '.[0].id')"
+  ok "Preserving ${CLIENT_COUNT} existing user(s) from $XRAY_CONFIG."
 else
   PRIMARY_UUID="$(uuidgen)"
   EXISTING_CLIENTS="$(jq -nc --arg id "$PRIMARY_UUID" '[{"id": $id, "flow": ""}]')"
@@ -204,11 +205,7 @@ if ! $SUDO xray run -test -config "$TMP_XRAY" >/dev/null 2>&1; then
   die "Xray config validation failed. Existing config was NOT modified."
 fi
 
-if getent group xray >/dev/null 2>&1; then
-  $SUDO install -o root -g xray -m 640 "$TMP_XRAY" "$XRAY_CONFIG"
-else
-  $SUDO install -m 644 "$TMP_XRAY" "$XRAY_CONFIG"
-fi
+$SUDO install -m 644 "$TMP_XRAY" "$XRAY_CONFIG"
 rm -f "$TMP_XRAY"
 trap - EXIT
 ok "Xray config validated and installed."
@@ -243,7 +240,8 @@ $SUDO rm -f /etc/nginx/sites-enabled/default
 
 $SUDO tee "$NGINX_SITE" > /dev/null <<EOF
 server {
-    ${HTTP2_LISTEN}${HTTP2_DIRECTIVE}
+    ${HTTP2_LISTEN}
+${HTTP2_DIRECTIVE}
     server_name ${CF_DOMAIN};
 
     ssl_certificate     ${CF_CERT};
@@ -286,7 +284,8 @@ ok "TCP congestion control: $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/n
 # ---------- 9. start services ------------------------------------------------
 info "Starting Xray and Nginx..."
 $SUDO systemctl enable xray nginx >/dev/null 2>&1
-$SUDO systemctl restart xray$SUDO systemctl restart nginx
+$SUDO systemctl restart xray
+$SUDO systemctl restart nginx
 sleep 1
 
 if ! systemctl is-active --quiet xray; then
@@ -308,7 +307,7 @@ fi
 install_helper() {
   local script_name="$1"
   local bin_path="$2"
-  local raw_url="${REPO_RAW_BASE}/${script_name}"
+  local raw_url="https://raw.githubusercontent.com/poVvisal/kingstealth/main/${script_name}"
 
   if [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/${script_name}" ]]; then
     $SUDO install -m 755 "${SCRIPT_DIR}/${script_name}" "$bin_path"
@@ -320,7 +319,7 @@ install_helper() {
       $SUDO install -m 755 "$tmp_bin" "$bin_path"
       ok "Installed helper: $bin_path"
     else
-      warn "Could not fetch ${script_name} from ${raw_url} (skipping${bin_path})."
+      warn "Could not fetch ${script_name} from GitHub (skipping ${bin_path})."
     fi
     rm -f "$tmp_bin"
   fi
@@ -331,12 +330,12 @@ install_helper "del-user.sh" "/usr/local/bin/vless-del-user"
 
 # ---------- 11. summary ------------------------------------------------------
 PUBIP="$(curl -s --max-time 5 https://api.ipify.org || echo "YOUR_VPS_IP")"
-ENCODED_PATH="$(printf '\%s' "$XHTTP_PATH" | jq -sRr @uri)"
+ENCODED_PATH="$(printf '%s' "$XHTTP_PATH" | jq -sRr @uri)"
 VLESS_URL="vless://${PRIMARY_UUID}@${CF_EDGE_IP}:443?encryption=none&security=tls&sni=${CF_DOMAIN}&fp=chrome&alpn=h2&type=xhttp&host=${CF_DOMAIN}&path=${ENCODED_PATH}&mode=packet-up#AWS-VLESS-XHTTP-CF"
 
 echo
 echo "=============================================================="
-echo -e "${GREEN} KingStealth (VLESS + XHTTP + TLS) — Setup Complete${NC}"
+echo -e "${GREEN} VLESS + XHTTP + TLS (Nginx + CF) — Setup Complete${NC}"
 echo "=============================================================="
 echo " Origin public IP : ${PUBIP}"
 echo " Nginx TLS port   : 443 (Full Strict / CF Origin Cert)"
@@ -360,7 +359,7 @@ if command -v qrencode >/dev/null 2>&1; then
 fi
 echo "------------------------- NEXT STEPS -------------------------"
 echo " 1. Cloudflare SSL/TLS -> Overview -> Full (Strict)."
-echo " 2. Cloudflare DNS -> A record (${CF_DOMAIN} ->${PUBIP}) Proxied ON."
+echo " 2. Cloudflare DNS -> A record (${CF_DOMAIN} -> ${PUBIP}) Proxied ON."
 echo " 3. AWS Security Group -> Allow TCP 443 (restrict to CF IPs); close port 80."
 echo " 4. Manage users: vless-add-user [label] | vless-del-user --list"
 echo "=============================================================="
