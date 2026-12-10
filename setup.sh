@@ -263,7 +263,7 @@ if [[ "$INTERACTIVE" == true ]]; then
 
   # Step 1: Carrier / Mode Preset
   if [[ -z "${CARRIER_PRESET:-}" ]]; then
-    step "1/6" "Choose Carrier / Configuration Preset"
+    step "1" "Choose Carrier / Configuration Preset"
     echo -e "  ${BOLD}1) Cellcard${NC}                 — Cloudflare CDN (VLESS + XHTTP + TLS :443)"
     hint "Uses Cellcard-whitelisted CF Edge IP (104.18.6.105). Tip: add a CF Origin Rule if 8443 is needed."
     echo -e "  ${BOLD}2) Metfone / General CF CDN${NC} — Cloudflare CDN (VLESS + XHTTP + TLS :443)"
@@ -303,17 +303,23 @@ case "$CARRIER_PRESET" in
   fullstack) SUGGESTED_NAME="King-Full-SG";     SUGGESTED_EDGE_IP="104.18.6.105" ;;
 esac
 
+TOTAL_STEPS=6
+[[ "$NEEDS_CF_CDN" != true ]] && TOTAL_STEPS=5
+CUR_STEP=1
+
 if [[ "$INTERACTIVE" == true ]]; then
   # Step 2: Profile / Link Name
+  CUR_STEP=$((CUR_STEP + 1))
   if [[ -z "${PROFILE_NAME:-}" && -z "$OVERRIDE_PROFILE_NAME" && -z "$CLI_PROFILE_NAME" ]]; then
-    step "2/6" "Name Your Server / Profile"
+    step "${CUR_STEP}/${TOTAL_STEPS}" "Name Your Server / Profile"
     hint "Shown as the link title (#Name) in v2rayNG / NekoBox / Streisand instead of a generic label."
     read -rp "Profile name [default: ${SUGGESTED_NAME}]: " PROFILE_NAME
     PROFILE_NAME="${PROFILE_NAME:-$SUGGESTED_NAME}"
   fi
 
   # Step 3: Domain & Edge IP prompts based on preset
-  step "3/6" "Network & Domain Configuration (${CARRIER_PRESET})"
+  CUR_STEP=$((CUR_STEP + 1))
+  step "${CUR_STEP}/${TOTAL_STEPS}" "Network & Domain Configuration (${CARRIER_PRESET})"
   if [[ "$NEEDS_CF_CDN" == true ]]; then
     if [[ -z "${CF_DOMAIN:-}" ]]; then
       hint "Proxied (Orange Cloud) A record in Cloudflare pointing to this EC2."
@@ -344,36 +350,37 @@ if [[ "$INTERACTIVE" == true ]]; then
     fi
   fi
 
-  # Step 4: Cloudflare WARP egress
+  # Step 4: Cloudflare WARP egress (default: No)
+  CUR_STEP=$((CUR_STEP + 1))
   if [[ -z "$CLI_ENABLE_WARP" && -z "$OVERRIDE_ENABLE_WARP" ]]; then
-    step "4/6" "Cloudflare WARP Outbound Egress"
+    step "${CUR_STEP}/${TOTAL_STEPS}" "Cloudflare WARP Outbound Egress"
     hint "Hides your EC2 IP behind Cloudflare WARP, but shared WARP IPs can trigger more CAPTCHAs."
     hint "You can toggle WARP on/off anytime later from the 'kingstealth' dashboard."
-    local_warp_def="n"
-    [[ "${PREV_ENABLE_WARP:-false}" == "true" ]] && local_warp_def="y"
-    if ask_yes_no "Route outbound traffic through Cloudflare WARP?" "$local_warp_def"; then
+    if ask_yes_no "Route outbound traffic through Cloudflare WARP?" "n"; then
       ENABLE_WARP="true"
     else
       ENABLE_WARP="false"
     fi
   fi
 
-  # Step 5: Cloudflare Port-443 UFW Firewall
-  if [[ "$NEEDS_CF_CDN" == true && -z "$CLI_ENABLE_CF_FIREWALL" && -z "$OVERRIDE_ENABLE_CF_FIREWALL" ]]; then
-    step "5/6" "Cloudflare-Only Port 443 Firewall (UFW)"
-    hint "Blocks direct IP scans on TCP 443 (Cloudflare IPs only + weekly auto-sync; SSH is auto-preserved)."
-    local_fw_def="y"
-    [[ "$IS_EXISTING_INSTALL" == true && "${PREV_ENABLE_CF_FIREWALL:-false}" != "true" ]] && local_fw_def="n"
-    if ask_yes_no "Lock TCP port 443 to Cloudflare IP ranges via UFW?" "$local_fw_def"; then
-      ENABLE_CF_FIREWALL="true"
-    else
-      ENABLE_CF_FIREWALL="false"
+  # Step 5: Cloudflare Port-443 UFW Firewall (CF CDN presets only, default: No)
+  if [[ "$NEEDS_CF_CDN" == true ]]; then
+    CUR_STEP=$((CUR_STEP + 1))
+    if [[ -z "$CLI_ENABLE_CF_FIREWALL" && -z "$OVERRIDE_ENABLE_CF_FIREWALL" ]]; then
+      step "${CUR_STEP}/${TOTAL_STEPS}" "Cloudflare-Only Port 443 Firewall (UFW)"
+      hint "Blocks direct IP scans on TCP 443 (Cloudflare IPs only + weekly auto-sync; SSH is auto-preserved)."
+      if ask_yes_no "Lock TCP port 443 to Cloudflare IP ranges via UFW?" "n"; then
+        ENABLE_CF_FIREWALL="true"
+      else
+        ENABLE_CF_FIREWALL="false"
+      fi
     fi
   fi
 
-  # Step 6: Optional Cloudflare Auto-DDNS (EC2 Stop/Start IP persistence)
+  # Final Step: Optional Cloudflare Auto-DDNS (EC2 Stop/Start IP persistence, default: No)
+  CUR_STEP=$((CUR_STEP + 1))
   if [[ -z "$CLI_ENABLE_DDNS" && ! -r "$DDNS_ENV" ]]; then
-    step "6/6" "Cloudflare Auto-DDNS (for EC2 Stop/Start)"
+    step "${CUR_STEP}/${TOTAL_STEPS}" "Cloudflare Auto-DDNS (for EC2 Stop/Start)"
     hint "Stopping & starting EC2 without an Elastic IP changes your public IP. Auto-DDNS updates Cloudflare on boot."
     hint "Requires a scoped Cloudflare API Token (Zone:DNS:Edit). You can also set this up later in 'kingstealth'."
     if ask_yes_no "Configure Cloudflare Auto-DDNS now?" "n"; then
@@ -407,9 +414,9 @@ fi
 info "Installing prerequisites..."
 $SUDO apt-get update -y -qq
 if [[ "$NEEDS_CF_CDN" == true ]]; then
-  $SUDO apt-get install -y -qq curl ca-certificates openssl nginx uuid-runtime jq qrencode tar >/dev/null
+  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates openssl nginx uuid-runtime jq qrencode tar unzip >/dev/null
 else
-  $SUDO apt-get install -y -qq curl ca-certificates openssl uuid-runtime jq qrencode tar >/dev/null
+  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates openssl uuid-runtime jq qrencode tar unzip >/dev/null
 fi
 ok "Prerequisites installed."
 
@@ -764,14 +771,16 @@ ok "TCP congestion control: $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/n
 # ---------- 9. start services ------------------------------------------------
 info "Starting services..."
 $SUDO systemctl enable xray >/dev/null 2>&1
-$SUDO systemctl restart xray
+if [[ "$NEEDS_CF_CDN" == true || "$EXTRA_INBOUNDS" != "[]" ]]; then
+  $SUDO systemctl restart xray
+fi
 if [[ "$NEEDS_CF_CDN" == true ]]; then
   $SUDO systemctl enable nginx >/dev/null 2>&1
   $SUDO systemctl restart nginx
 fi
 sleep 1
 
-if ! systemctl is-active --quiet xray; then
+if [[ "$NEEDS_CF_CDN" == true || "$EXTRA_INBOUNDS" != "[]" ]] && ! systemctl is-active --quiet xray; then
   $SUDO journalctl -u xray -n 40 --no-pager || true
   die "Xray failed to start."
 fi
