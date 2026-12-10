@@ -45,7 +45,6 @@ kingstealth, forwarding traffic into a local authenticated Xray SOCKS5 inbound.
 Modes:
   (default)                Install/update Slipstream + Xray SOCKS5 inbound.
   --status                 Show Slipstream service, Xray inbound, and client info.
-  --link                   Print Slipstream URI, QR code, and SlipNet fields.
   --remove                 Stop/remove Slipstream, Xray SOCKS5 inbound, and UFW rule.
 
 Options:
@@ -96,10 +95,6 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --status)
       MODE="status"
-      shift
-      ;;
-    --link)
-      MODE="link"
       shift
       ;;
     --remove|--uninstall)
@@ -354,48 +349,6 @@ install_slipstream_binary() {
   ok "Installed slipstream-server (${release_tag}) to ${SLIPSTREAM_BIN}."
 }
 
-build_slipstream_uri() {
-  local pubip="$1"
-  local enc_name enc_user enc_pass
-  if command -v jq >/dev/null 2>&1; then
-    enc_name="$(printf '%s' "${PROFILE_NAME:-King-Green-SG}" | jq -sRr @uri)"
-    enc_user="$(printf '%s' "${SOCKS_USER:-}" | jq -sRr @uri)"
-    enc_pass="$(printf '%s' "${SOCKS_PASS:-}" | jq -sRr @uri)"
-  else
-    enc_name="${PROFILE_NAME:-King-Green-SG}"
-    enc_user="${SOCKS_USER:-}"
-    enc_pass="${SOCKS_PASS:-}"
-  fi
-  printf 'slipstream://%s:%s@%s:%s/?domain=%s&resolver=8.8.8.8:53#%s' \
-    "$enc_user" "$enc_pass" "$pubip" "${DNS_LISTEN_PORT:-53}" "${DNS_TUNNEL_DOMAIN:-}" "$enc_name"
-}
-
-# ---------- --link -----------------------------------------------------------
-if [[ "$MODE" == "link" ]]; then
-  [[ -r "$SLIPSTREAM_ENV" ]] || die "Slipstream is not configured yet. Run 'vless-dns-tunnel' first."
-  PUBIP="$(curl -4 -s --max-time 5 https://api.ipify.org 2>/dev/null || echo "YOUR_EC2_PUBLIC_IP")"
-  SLIP_URI="$(build_slipstream_uri "$PUBIP")"
-  echo "=============================================================="
-  echo -e "${CYAN} Slipstream Client Link & Details${NC}"
-  echo "=============================================================="
-  echo " Profile Name     : ${PROFILE_NAME:-King-Green-SG}"
-  echo " Domain           : ${DNS_TUNNEL_DOMAIN}"
-  echo " Direct (Fastest) : ${PUBIP}:${DNS_LISTEN_PORT:-53}"
-  echo " Recursive (Alt)  : 8.8.8.8:53  /  1.1.1.1:53"
-  echo " SOCKS5 User/Pass : ${SOCKS_USER}  /  ${SOCKS_PASS}"
-  echo
-  echo " Slipstream URI:"
-  echo -e " ${YELLOW}${SLIP_URI}${NC}"
-  echo
-  if command -v qrencode >/dev/null 2>&1; then
-    echo " QR Code:"
-    qrencode -t ANSIUTF8 "$SLIP_URI"
-    echo
-  fi
-  echo "=============================================================="
-  exit 0
-fi
-
 # ---------- --status ---------------------------------------------------------
 if [[ "$MODE" == "status" ]]; then
   echo "=============================================================="
@@ -478,61 +431,11 @@ if [[ "$MODE" == "remove" ]]; then
 fi
 
 # ---------- apply (install / update) -----------------------------------------
-# Auto-install missing prerequisites (so switching from Green Hysteria2 works seamlessly)
-MISSING_PKGS=()
-for pair in "curl:curl" "jq:jq" "openssl:openssl" "tar:tar" "unzip:unzip"; do
-  cmd="${pair%%:*}"
-  pkg="${pair##*:}"
-  command -v "$cmd" >/dev/null 2>&1 || MISSING_PKGS+=("$pkg")
+for cmd in curl jq openssl tar xray systemctl; do
+  command -v "$cmd" >/dev/null 2>&1 || die "Required command '${cmd}' not found. Run setup.sh first."
 done
-if (( ${#MISSING_PKGS[@]} > 0 )); then
-  command -v apt-get >/dev/null 2>&1 || die "Missing commands (${MISSING_PKGS[*]}) and apt-get not found."
-  info "Auto-installing missing prerequisites: ${MISSING_PKGS[*]}..."
-  $SUDO apt-get update -y -qq
-  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${MISSING_PKGS[@]}" >/dev/null
-  ok "Prerequisites installed."
-fi
 
-command -v systemctl >/dev/null 2>&1 || die "Required command 'systemctl' not found."
-
-# Auto-install Xray-core if not installed yet (e.g., Green Hysteria2-only setup)
-if ! command -v xray >/dev/null 2>&1 || ! systemctl list-unit-files 2>/dev/null | grep -q '^xray.service'; then
-  info "Xray-core not found — auto-installing via official installer..."
-  $SUDO bash -c "$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install
-  $SUDO systemctl enable xray >/dev/null 2>&1 || true
-  ok "Xray-core installed: $(xray version | head -n1)"
-fi
-
-# Bootstrap minimal Xray config if missing
-if [[ ! -f "$XRAY_CONFIG" ]]; then
-  info "Creating base Xray config at ${XRAY_CONFIG}..."
-  $SUDO install -d -m 755 /usr/local/etc/xray
-  TMP_BASE_XRAY="${TMP_DIR}/base-config.json"
-  if [[ "${ENABLE_WARP:-false}" == "true" ]]; then
-    jq -nc --argjson warp_port "${WARP_PORT:-40000}" '{
-      log: { loglevel: "warning" },
-      inbounds: [],
-      outbounds: [
-        { tag: "warp", protocol: "socks", settings: { servers: [{ address: "127.0.0.1", port: $warp_port }] } },
-        { protocol: "freedom", tag: "direct" },
-        { protocol: "blackhole", tag: "block" }
-      ],
-      routing: { domainStrategy: "IPIfNonMatch", rules: [{ type: "field", ip: ["geoip:private"], outboundTag: "block" }] }
-    }' > "$TMP_BASE_XRAY"
-  else
-    jq -nc '{
-      log: { loglevel: "warning" },
-      inbounds: [],
-      outbounds: [
-        { protocol: "freedom", tag: "direct" },
-        { protocol: "blackhole", tag: "block" }
-      ],
-      routing: { domainStrategy: "IPIfNonMatch", rules: [{ type: "field", ip: ["geoip:private"], outboundTag: "block" }] }
-    }' > "$TMP_BASE_XRAY"
-  fi
-  $SUDO install -m 644 "$TMP_BASE_XRAY" "$XRAY_CONFIG"
-  ok "Base Xray config created."
-fi
+[[ -f "$XRAY_CONFIG" ]] || die "Xray config not found at ${XRAY_CONFIG}. Run setup.sh first."
 
 # 1. Resolve domain, ports, listen host
 if [[ -z "${DNS_TUNNEL_DOMAIN:-}" ]]; then
@@ -570,37 +473,18 @@ fi
 [[ -n "${DNS_LISTEN_HOST:-}" ]] \
   || die "Could not detect primary IPv4 address. Pass --listen-host <IP>."
 
-# Auto-stop Hysteria2 if it is currently occupying the same UDP port
-if systemctl is-active --quiet kingstealth-hysteria2 2>/dev/null; then
-  if command -v ss >/dev/null 2>&1 && $SUDO ss -H -ulnp 2>/dev/null | grep -q ":${DNS_LISTEN_PORT} .*hysteria"; then
-    info "Stopping Hysteria2 (kingstealth-hysteria2) to free UDP port ${DNS_LISTEN_PORT} for Slipstream..."
-    $SUDO systemctl stop kingstealth-hysteria2 || true
-    $SUDO systemctl disable kingstealth-hysteria2 >/dev/null 2>&1 || true
-    ok "Hysteria2 stopped cleanly."
-  fi
-fi
-
-# Check for UDP port conflict on the exact bind IP (use $SUDO so process names are visible)
+# Check for UDP port conflict on the exact bind IP
 if command -v ss >/dev/null 2>&1; then
-  CONFLICT="$($SUDO ss -H -ulnp 2>/dev/null | awk -v host="$DNS_LISTEN_HOST" -v port="$DNS_LISTEN_PORT" '
+  CONFLICT="$(ss -H -ulnp 2>/dev/null | awk -v host="$DNS_LISTEN_HOST" -v port="$DNS_LISTEN_PORT" '
     $4 == host ":" port || $4 == "0.0.0.0:" port || $4 == "*:" port || $4 == "[::]:" port {
       if ($0 !~ /slipstream-serv/) print $0
     }' || true)"
   if [[ -n "$CONFLICT" ]]; then
     warn "Another process appears to be bound on UDP port ${DNS_LISTEN_PORT}:"
     printf '%s\n' "$CONFLICT"
-    die "Free UDP port ${DNS_LISTEN_PORT} (or use 'kingstealth' -> 7 -> Troubleshoot UDP 53) or pass --port / --listen-host."
+    die "Free UDP port ${DNS_LISTEN_PORT} or pass --port / --listen-host before continuing."
   fi
 fi
-
-# 1b. Tune kernel UDP socket buffers (8 MB) for QUIC-over-DNS throughput
-info "Tuning kernel UDP socket buffers (8 MB)..."
-$SUDO tee /etc/sysctl.d/99-kingstealth-udp.conf >/dev/null <<'EOF'
-net.core.rmem_max=8388608
-net.core.wmem_max=8388608
-EOF
-$SUDO sysctl --system >/dev/null 2>&1 || warn "Could not reload sysctl UDP buffer settings."
-ok "UDP socket buffers set to 8 MB."
 
 # 2. Install slipstream-server binary
 install_slipstream_binary
@@ -760,25 +644,13 @@ else
   echo " Outbound Egress  : Direct EC2 (${PUBIP})"
 fi
 echo
-SLIP_URI="$(build_slipstream_uri "$PUBIP")"
-
 echo "------------------- SLIPNET CLIENT CONFIG --------------------"
-echo " Profile Name     : ${PROFILE_NAME:-King-Green-SG}"
+echo " Profile Name     : ${PROFILE_NAME:-King-Smart-SG}"
 echo " Transport        : Slipstream (QUIC-over-DNS)"
 echo " Domain           : ${DNS_TUNNEL_DOMAIN}"
-echo " Direct (Fastest) : ${PUBIP}:${DNS_LISTEN_PORT}"
-echo " Recursive (Alt)  : 8.8.8.8:53  /  1.1.1.1:53"
+echo " Resolver / Host  : 8.8.8.8:53  (or direct: ${PUBIP}:${DNS_LISTEN_PORT})"
 echo " SOCKS5 Auth User : ${SOCKS_USER}"
 echo " SOCKS5 Auth Pass : ${SOCKS_PASS}"
-echo
-echo " Slipstream URI:"
-echo -e " ${YELLOW}${SLIP_URI}${NC}"
-echo
-if command -v qrencode >/dev/null 2>&1; then
-  echo " QR Code:"
-  qrencode -t ANSIUTF8 "$SLIP_URI"
-  echo
-fi
 echo
 echo "------------------- REQUIRED DNS & FIREWALL ------------------"
 echo " 1. Cloudflare DNS (DNS-Only / Gray Cloud — NOT Proxied):"

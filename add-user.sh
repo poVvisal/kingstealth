@@ -85,7 +85,7 @@ done
 [[ -n "$OVERRIDE_XHTTP_PATH" ]] && XHTTP_PATH="$OVERRIDE_XHTTP_PATH"
 
 if [[ "$($SUDO jq -r '.inbounds[0].protocol // empty' "$XRAY_CONFIG")" != "vless" ]]; then
-  die "No VLESS+XHTTP inbound found in $XRAY_CONFIG (Green-only mode?). Run setup.sh with Orange/Red/Full Stack first."
+  die "No VLESS+XHTTP inbound found in $XRAY_CONFIG (Smart-only mode?). Run setup.sh with a Cloudflare CDN preset first."
 fi
 
 if [[ -z "${XHTTP_PATH:-}" ]]; then

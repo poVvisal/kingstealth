@@ -47,10 +47,7 @@ Commands:
   (none)     Open interactive dashboard menu
   status     Show live service & configuration status
   health     Run one-click health check
-  links      Print all VLESS / Green client links
-  restart    Cleanly restart all installed kingstealth services (zero errors)
-  nuke       Stop & wipe all kingstealth services/configs cleanly (keeps SSH)
-  reboot     Reboot the EC2 instance (with confirmation)
+  links      Print all VLESS client links
   -h, --help Show this help message
 EOF
 }
@@ -86,8 +83,7 @@ save_settings_env() {
   local tmp_file
   tmp_file="$(mktemp)"
   {
-    printf 'CARRIER_PRESET=%q\n' "${CARRIER_PRESET:-orange}"
-    printf 'GREEN_ENGINE=%q\n' "${GREEN_ENGINE:-hysteria2}"
+    printf 'CARRIER_PRESET=%q\n' "${CARRIER_PRESET:-cellcard}"
     printf 'PROFILE_NAME=%q\n' "${PROFILE_NAME:-KingStealth}"
     printf 'CF_DOMAIN=%q\n' "${CF_DOMAIN:-}"
     printf 'CF_EDGE_IP=%q\n' "${CF_EDGE_IP:-104.18.6.105}"
@@ -183,9 +179,8 @@ print_status_box() {
   fi
   echo -e "${DIM}────────────────────────────────────────────────────────────────${NC}"
   printf "  Xray-core   : %-26b  Nginx (:443) : %b\n" "$(svc_badge xray.service)" "$(svc_badge nginx.service)"
-  printf "  Hysteria2   : %-26b  Slipstream   : %b\n" "$(svc_badge kingstealth-hysteria2.service)" "$(svc_badge kingstealth-dns-tunnel.service)"
-  printf "  CF WARP     : %-26b  Auto-DDNS    : %b\n" "$(svc_badge warp-svc.service)" "$(svc_badge kingstealth-ddns.timer)"
-  printf "  UFW Rules   : CF=%s / UDP-53=%s\n" "$ufw_cf_count" "$ufw_dns_count"
+  printf "  CF WARP     : %-26b  Slipstream   : %b\n" "$(svc_badge warp-svc.service)" "$(svc_badge kingstealth-dns-tunnel.service)"
+  printf "  Auto-DDNS   : %-26b  UFW Rules    : CF=%s / DNS=%s\n" "$(svc_badge kingstealth-ddns.timer)" "$ufw_cf_count" "$ufw_dns_count"
   echo -e "${DIM}────────────────────────────────────────────────────────────────${NC}"
 }
 
@@ -193,12 +188,9 @@ print_status_box() {
 action_show_links() {
   load_state
   if [[ -z "${CF_DOMAIN:-}" ]]; then
-    if [[ -r /etc/hysteria/hysteria2.env ]]; then
-      run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --link
-    elif [[ -x /usr/local/bin/vless-dns-tunnel ]]; then
+    warn "No Cloudflare VLESS+XHTTP setup detected (Smart-only mode?)."
+    if [[ -x /usr/local/bin/vless-dns-tunnel ]]; then
       /usr/local/bin/vless-dns-tunnel --status
-    else
-      warn "No Cloudflare VLESS+XHTTP or Green UDP-53 setup detected."
     fi
     return
   fi
@@ -206,8 +198,8 @@ action_show_links() {
   echo
   echo -e "${BOLD}Choose Edge IP for generated links:${NC}"
   echo "  1) Saved Edge IP (${CF_EDGE_IP:-104.18.6.105})"
-  echo "  2) 🟠 Orange (104.18.6.105)"
-  echo "  3) 🔴 Red / General CF (172.64.151.167)"
+  echo "  2) Cellcard whitelisted (104.18.6.105)"
+  echo "  3) Metfone / General CF (172.64.151.167)"
   echo "  4) CF Backup IP (104.16.125.32)"
   echo "  5) Custom Edge IP"
   read -rp "Select [1-5, default 1]: " ip_choice
@@ -246,19 +238,19 @@ action_manage_users() {
   fi
 }
 
-# ---------- 4. Switch Color / Edge IP ----------------------------------------
+# ---------- 4. Switch Carrier / Edge IP --------------------------------------
 action_switch_carrier() {
   load_state
   echo
-  echo -e "${BOLD}Switch default Color / Cloudflare Edge IP:${NC}"
-  echo "  1) 🟠 Orange       — 104.18.6.105"
-  echo "  2) 🔴 Red / CF     — 172.64.151.167"
+  echo -e "${BOLD}Switch default Carrier / Cloudflare Edge IP:${NC}"
+  echo "  1) Cellcard        — 104.18.6.105 (Cellcard CF whitelist)"
+  echo "  2) Metfone / CF    — 172.64.151.167 (General CF Edge)"
   echo "  3) CF Backup       — 104.16.125.32"
   echo "  4) Custom Edge IP"
   read -rp "Select [1-4]: " c_choice
   case "${c_choice:-}" in
-    1) CARRIER_PRESET="orange"; CF_EDGE_IP="104.18.6.105" ;;
-    2) CARRIER_PRESET="red";    CF_EDGE_IP="172.64.151.167" ;;
+    1) CARRIER_PRESET="cellcard"; CF_EDGE_IP="104.18.6.105" ;;
+    2) CARRIER_PRESET="metfone";  CF_EDGE_IP="172.64.151.167" ;;
     3) CF_EDGE_IP="104.16.125.32" ;;
     4)
       read -rp "Enter custom Cloudflare Edge IP: " custom_ip
@@ -322,72 +314,23 @@ action_firewall_menu() {
   esac
 }
 
-# ---------- 7. Green UDP-53 menu (Hysteria2 / Slipstream switcher) -----------
-troubleshoot_udp53() {
-  echo
-  info "Processes currently bound on UDP port 53:"
-  $SUDO ss -ulnp 2>/dev/null | grep ':53\b' || echo "  (none)"
-  echo
-  echo -e "  ${DIM}Note: 127.0.0.53:53 / 127.0.0.54:53 (systemd-resolved) is loopback-only and does NOT conflict.${NC}"
-  echo
-  echo "  1) Stop kingstealth-hysteria2 & kingstealth-dns-tunnel (cleanly free UDP 53)"
-  echo "  2) Force-kill any stray hysteria / slipstream processes"
-  echo "  0) Back"
-  read -rp "Select [0-2]: " t_choice
-  case "${t_choice:-0}" in
-    1)
-      $SUDO systemctl stop kingstealth-hysteria2 kingstealth-dns-tunnel 2>/dev/null || true
-      ok "Stopped both UDP-53 services."
-      $SUDO ss -ulnp 2>/dev/null | grep ':53\b' || echo "  UDP 53 is completely free."
-      ;;
-    2)
-      $SUDO systemctl stop kingstealth-hysteria2 kingstealth-dns-tunnel 2>/dev/null || true
-      $SUDO pkill -9 -f 'slipstream-serv' 2>/dev/null || true
-      $SUDO pkill -9 -x 'hysteria' 2>/dev/null || true
-      ok "Killed any stray hysteria/slipstream processes."
-      $SUDO ss -ulnp 2>/dev/null | grep ':53\b' || echo "  UDP 53 is completely free."
-      ;;
-    *) ;;
-  esac
-}
-
+# ---------- 7. Slipstream DNS Tunnel menu ------------------------------------
 action_slipstream_menu() {
   echo
-  echo -e "${BOLD}🟢 Green UDP 53 (Hysteria2 / Slipstream Switcher):${NC}"
-  echo "  1) Install / Switch to Hysteria2 (UDP 53 + Salamander — Fastest)"
-  echo "  2) Switch Hysteria2 Mode (Plain QUIC --no-obfs vs Salamander --obfs)"
-  echo "  3) Show Hysteria2 Link & QR Code"
-  echo "  4) Install / Switch to Slipstream (QUIC-over-DNS UDP 53 — Auto-installs Xray if needed)"
-  echo "  5) Show Slipstream Status & SlipNet Credentials"
-  echo "  6) Rotate Hysteria2 or Slipstream Credentials"
-  echo "  7) Troubleshoot & Free UDP Port 53"
-  echo "  8) Remove Hysteria2 or Slipstream"
+  echo -e "${BOLD}Smart Slipstream DNS Tunnel (UDP 53):${NC}"
+  echo "  1) Install / Reconfigure Slipstream"
+  echo "  2) Show Status & SlipNet Credentials"
+  echo "  3) Rotate SOCKS5 Username & Password"
+  echo "  4) Update slipstream-server Binary"
+  echo "  5) Remove Slipstream DNS Tunnel"
   echo "  0) Back"
-  read -rp "Select [0-8]: " s_choice
+  read -rp "Select [0-5]: " s_choice
   case "${s_choice:-0}" in
-    1) run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh ;;
-    2)
-      echo "  a) Plain QUIC (--no-obfs)   b) Salamander obfuscation (--obfs)"
-      read -rp "Choose [a/b]: " om
-      [[ "${om,,}" == "a" ]] && run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --no-obfs
-      [[ "${om,,}" == "b" ]] && run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --obfs
-      ;;
-    3) run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --link ;;
-    4) run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh ;;
-    5) run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh --link ;;
-    6)
-      echo "  a) Rotate Hysteria2 creds   b) Rotate Slipstream creds"
-      read -rp "Choose [a/b]: " rc
-      [[ "${rc,,}" == "a" ]] && run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --rotate-creds
-      [[ "${rc,,}" == "b" ]] && run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh --rotate-creds
-      ;;
-    7) troubleshoot_udp53 ;;
-    8)
-      echo "  a) Remove Hysteria2   b) Remove Slipstream"
-      read -rp "Choose [a/b]: " rm_c
-      [[ "${rm_c,,}" == "a" ]] && run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --remove
-      [[ "${rm_c,,}" == "b" ]] && run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh --remove
-      ;;
+    1) run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh ;;
+    2) run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh --status ;;
+    3) run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh --rotate-creds ;;
+    4) run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh --update-binary ;;
+    5) run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh --remove ;;
     *) ;;
   esac
 }
@@ -424,7 +367,7 @@ action_backup_restore() {
       local ts out_file paths=()
       ts="$(date +%Y%m%d-%H%M%S)"
       out_file="${REAL_HOME}/kingstealth-backup-${ts}.tar.gz"
-      for p in /usr/local/etc/xray /etc/ssl/cloudflare /etc/slipstream /etc/hysteria /etc/nginx/sites-available/vless-xhttp.conf; do
+      for p in /usr/local/etc/xray /etc/ssl/cloudflare /etc/slipstream /etc/nginx/sites-available/vless-xhttp.conf; do
         [[ -e "$p" ]] && paths+=("${p#/}")
       done
       if (( ${#paths[@]} == 0 )); then
@@ -456,9 +399,6 @@ action_backup_restore() {
       if systemctl list-unit-files 2>/dev/null | grep -q '^kingstealth-dns-tunnel.service'; then
         $SUDO systemctl restart kingstealth-dns-tunnel || true
       fi
-      if systemctl list-unit-files 2>/dev/null | grep -q '^kingstealth-hysteria2.service'; then
-        $SUDO systemctl restart kingstealth-hysteria2 || true
-      fi
       ok "Restore complete."
       ;;
     *) ;;
@@ -472,9 +412,8 @@ run_health_check() {
   echo -e "${CYAN}${BOLD}=== kingstealth Health Check ===${NC}"
   printf "  Xray-core   : %b\n" "$(svc_badge xray.service)"
   printf "  Nginx       : %b\n" "$(svc_badge nginx.service)"
-  printf "  Hysteria2   : %b\n" "$(svc_badge kingstealth-hysteria2.service)"
-  printf "  Slipstream  : %b\n" "$(svc_badge kingstealth-dns-tunnel.service)"
   printf "  WARP        : %b\n" "$(svc_badge warp-svc.service)"
+  printf "  Slipstream  : %b\n" "$(svc_badge kingstealth-dns-tunnel.service)"
   printf "  Auto-DDNS   : %b\n" "$(svc_badge kingstealth-ddns.timer)"
   echo
   info "Listening sockets (443, 10000, 10808, 40000, 53):"
@@ -504,92 +443,16 @@ action_health_and_logs() {
   echo "  1) Run One-Click Health Check"
   echo "  2) Live Logs: xray (Ctrl+C to stop)"
   echo "  3) Live Logs: nginx"
-  echo "  4) Live Logs: kingstealth-hysteria2 (Hysteria2)"
-  echo "  5) Live Logs: kingstealth-dns-tunnel (Slipstream)"
-  echo "  6) Live Logs: warp-svc"
+  echo "  4) Live Logs: kingstealth-dns-tunnel (Slipstream)"
+  echo "  5) Live Logs: warp-svc"
   echo "  0) Back"
-  read -rp "Select [0-6]: " l_choice
+  read -rp "Select [0-5]: " l_choice
   case "${l_choice:-0}" in
     1) run_health_check ;;
     2) (trap 'exit 0' INT; $SUDO journalctl -u xray -f -n 30) || true ;;
     3) (trap 'exit 0' INT; $SUDO journalctl -u nginx -f -n 30) || true ;;
-    4) (trap 'exit 0' INT; $SUDO journalctl -u kingstealth-hysteria2 -f -n 30) || true ;;
-    5) (trap 'exit 0' INT; $SUDO journalctl -u kingstealth-dns-tunnel -f -n 30) || true ;;
-    6) (trap 'exit 0' INT; $SUDO journalctl -u warp-svc -f -n 30) || true ;;
-    *) ;;
-  esac
-}
-
-# ---------- 11. Server Control (Restart All / Nuke / Reboot) -----------------
-restart_all_services() {
-  info "Restarting all installed kingstealth services cleanly..."
-  local restarted=0
-  local unit
-  for unit in warp-svc xray nginx kingstealth-hysteria2 kingstealth-dns-tunnel; do
-    if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files 2>/dev/null | grep -q "^${unit}.service"; then
-      if systemctl is-enabled --quiet "${unit}.service" 2>/dev/null || systemctl is-active --quiet "${unit}.service" 2>/dev/null; then
-        $SUDO systemctl restart "${unit}.service" 2>/dev/null \
-          && ok "Restarted ${unit}.service" \
-          || warn "Could not restart ${unit}.service (check logs)"
-        if [[ "$unit" == "warp-svc" ]] && command -v warp-cli >/dev/null 2>&1; then
-          $SUDO warp-cli --accept-tos connect >/dev/null 2>&1 || true
-        fi
-        restarted=$((restarted + 1))
-      fi
-    fi
-  done
-  if (( restarted == 0 )); then
-    warn "No active kingstealth services found to restart."
-  else
-    ok "Done (${restarted} service(s) restarted cleanly)."
-  fi
-}
-
-nuke_kingstealth() {
-  local reinstall="${1:-false}"
-  echo
-  warn "NUKE will stop and remove ALL kingstealth services, configs, certs, binaries, and proxy UFW rules (SSH stays safe)."
-  if [[ -t 0 ]]; then
-    read -rp "Type 'NUKE' to confirm: " confirm || return
-    [[ "$confirm" == "NUKE" ]] || { info "Cancelled."; return; }
-  fi
-
-  info "Stopping services & clearing any stray processes..."
-  for unit in kingstealth-hysteria2 kingstealth-dns-tunnel kingstealth-ddns.timer kingstealth-ddns xray nginx warp-svc; do
-    $SUDO systemctl stop "$unit" 2>/dev/null || true
-  done
-  $SUDO pkill -9 -f 'slipstream-serv' 2>/dev/null || true
-  $SUDO pkill -9 -x 'hysteria' 2>/dev/null || true
-
-  run_remote_or_local /usr/local/bin/kingstealth-uninstall-noop uninstall.sh --yes || true
-  ok "EC2 kingstealth stack nuked cleanly (SSH untouched)."
-
-  if [[ "$reinstall" == "true" ]]; then
-    info "Launching fresh setup.sh..."
-    local tmp_setup
-    tmp_setup="$(mktemp)"
-    curl -fsSL "${RAW_BASE}/setup.sh" -o "$tmp_setup" && bash "$tmp_setup"
-    rm -f "$tmp_setup"
-  fi
-}
-
-action_server_control() {
-  echo
-  echo -e "${BOLD}Server Control (EC2):${NC}"
-  echo "  1) Restart All Installed Services (clean, zero errors)"
-  echo "  2) Reboot EC2 Instance (sudo reboot)"
-  echo "  3) Nuke kingstealth (wipe everything cleanly, keep SSH)"
-  echo "  4) Nuke & Fresh Reinstall (wipe + launch setup.sh)"
-  echo "  0) Back"
-  read -rp "Select [0-4]: " sc_choice
-  case "${sc_choice:-0}" in
-    1) restart_all_services ;;
-    2)
-      read -rp "Reboot this EC2 instance now? [y/N]: " rb
-      [[ "${rb,,}" =~ ^(y|yes)$ ]] && { info "Rebooting EC2..."; $SUDO reboot; }
-      ;;
-    3) nuke_kingstealth false; exit 0 ;;
-    4) nuke_kingstealth true; exit 0 ;;
+    4) (trap 'exit 0' INT; $SUDO journalctl -u kingstealth-dns-tunnel -f -n 30) || true ;;
+    5) (trap 'exit 0' INT; $SUDO journalctl -u warp-svc -f -n 30) || true ;;
     *) ;;
   esac
 }
@@ -597,16 +460,9 @@ action_server_control() {
 # ---------- direct subcommand dispatch ---------------------------------------
 if [[ $# -gt 0 ]]; then
   case "$1" in
-    status)  print_status_box; exit 0 ;;
-    health)  run_health_check; exit 0 ;;
-    links)   run_remote_or_local /usr/local/bin/vless-del-user del-user.sh --links; exit 0 ;;
-    restart) restart_all_services; exit 0 ;;
-    nuke)    nuke_kingstealth false; exit 0 ;;
-    reboot)
-      read -rp "Reboot this EC2 instance now? [y/N]: " rb
-      [[ "${rb,,}" =~ ^(y|yes)$ ]] && { info "Rebooting EC2..."; $SUDO reboot; }
-      exit 0
-      ;;
+    status) print_status_box; exit 0 ;;
+    health) run_health_check; exit 0 ;;
+    links)  run_remote_or_local /usr/local/bin/vless-del-user del-user.sh --links; exit 0 ;;
     -h|--help) usage; exit 0 ;;
     *) die "Unknown command: $1 (use --help for usage)" ;;
   esac
@@ -618,14 +474,13 @@ while true; do
   echo -e "  ${BOLD}1)${NC} Show Links & QR Codes"
   echo -e "  ${BOLD}2)${NC} Add User"
   echo -e "  ${BOLD}3)${NC} List / Delete Users"
-  echo -e "  ${BOLD}4)${NC} Switch Color / Cloudflare Edge IP (🟠 Orange / 🔴 Red)"
+  echo -e "  ${BOLD}4)${NC} Switch Carrier / Cloudflare Edge IP"
   echo -e "  ${BOLD}5)${NC} Cloudflare WARP (Enable / Disable / Restart)"
   echo -e "  ${BOLD}6)${NC} Cloudflare Port-443 Firewall (UFW)"
-  echo -e "  ${BOLD}7)${NC} 🟢 Green UDP 53 (Hysteria2 / Slipstream)"
+  echo -e "  ${BOLD}7)${NC} Smart Slipstream DNS Tunnel (UDP 53)"
   echo -e "  ${BOLD}8)${NC} Cloudflare Auto-DDNS (EC2 Stop/Start)"
   echo -e "  ${BOLD}9)${NC} Backup / Restore Config (.tar.gz)"
   echo -e "  ${BOLD}10)${NC} Health Check & Live Logs"
-  echo -e "  ${BOLD}11)${NC} Server Control (Restart All / Nuke & Reinstall / Reboot EC2)"
   echo -e "  ${BOLD}0)${NC} Uninstall kingstealth"
   echo -e "  ${DIM}q) Quit${NC}"
   echo
@@ -641,7 +496,6 @@ while true; do
     8)  action_ddns_menu; pause_enter ;;
     9)  action_backup_restore; pause_enter ;;
     10) action_health_and_logs; pause_enter ;;
-    11) action_server_control; pause_enter ;;
     0)  run_remote_or_local /usr/local/bin/kingstealth-uninstall-noop uninstall.sh; exit 0 ;;
     q|Q) echo "Bye!"; exit 0 ;;
     *)  warn "Invalid option: $choice"; sleep 1 ;;

@@ -2,9 +2,9 @@
 # =============================================================================
 #  setup.sh
 #  All-in-one interactive installer for kingstealth:
-#    - Orange / Red (VLESS + XHTTP + TLS over Cloudflare CDN + Nginx + BBR)
-#    - Green (Hysteria2 UDP 53 + Salamander OR Slipstream QUIC-over-DNS UDP 53)
-#    - Full Stack (Cloudflare CDN + Green UDP 53 together)
+#    - Cellcard / Metfone (VLESS + XHTTP + TLS over Cloudflare CDN + Nginx + BBR)
+#    - Smart (Slipstream QUIC-over-DNS UDP 53 -> local Xray SOCKS5)
+#    - Full Stack (Cloudflare CDN + Smart Slipstream together)
 #    - Optional Cloudflare WARP egress, CF Port-443 UFW lock, & Auto-DDNS
 #    - Installs the `kingstealth` interactive terminal dashboard
 #  Works as root or non-root user with sudo on Debian/Ubuntu.
@@ -37,31 +37,29 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [options]
 
-All-in-one installer for kingstealth (Cloudflare CDN VLESS+XHTTP+TLS, Green
-UDP-53 Hysteria2/Slipstream, Cloudflare WARP, UFW Firewall, Auto-DDNS,
+All-in-one installer for kingstealth (Cloudflare CDN VLESS+XHTTP+TLS, optional
+Smart Slipstream UDP-53 DNS Tunnel, Cloudflare WARP, UFW Firewall, Auto-DDNS,
 and the interactive 'kingstealth' terminal dashboard).
 
 Options:
-  --preset <mode>        Color preset: orange | red | green | fullstack.
-  --green-engine <eng>   Green UDP-53 engine: hysteria2 | slipstream.
-  --name <label>         Custom profile/server name (e.g., King-Orange-SG).
-  --warp                 Install/enable Cloudflare WARP local SOCKS5 egress.
-  --no-warp              Disable WARP egress and revert to direct outbound.
-  --warp-port <port>     Local SOCKS5 port for warp-svc (default: 40000).
-  --cf-firewall          Lock TCP 443 via UFW strictly to Cloudflare IPs (+ weekly timer).
-  --no-cf-firewall       Remove Cloudflare UFW lock rules & weekly timer.
-  --ddns                 Configure Cloudflare Auto-DDNS on boot (EC2 Stop/Start).
-  --no-ddns              Skip Cloudflare Auto-DDNS prompt.
-  --non-interactive      Skip interactive wizard prompts (use flags/env/defaults).
-  -h, --help             Show this help message.
+  --preset <mode>      Carrier preset: cellcard | metfone | smart | fullstack.
+  --name <label>       Custom profile/server name (e.g., King-Cellcard-SG).
+  --warp               Install/enable Cloudflare WARP local SOCKS5 egress.
+  --no-warp            Disable WARP egress and revert to direct outbound.
+  --warp-port <port>   Local SOCKS5 port for warp-svc (default: 40000).
+  --cf-firewall        Lock TCP 443 via UFW strictly to Cloudflare IPs (+ weekly timer).
+  --no-cf-firewall     Remove Cloudflare UFW lock rules & weekly timer.
+  --ddns               Configure Cloudflare Auto-DDNS on boot (EC2 Stop/Start).
+  --no-ddns            Skip Cloudflare Auto-DDNS prompt.
+  --non-interactive    Skip interactive wizard prompts (use flags/env/defaults).
+  -h, --help           Show this help message.
 
 Environment overrides:
-  CARRIER_PRESET         orange | red | green | fullstack
-  GREEN_ENGINE           hysteria2 | slipstream
-  PROFILE_NAME           Custom profile/link name (replaces default remark)
-  CF_DOMAIN              Cloudflare domain / SNI / Host header
-  CF_EDGE_IP             Cloudflare Edge IP (Orange: 104.18.6.105, Red: 172.64.151.167)
-  DNS_TUNNEL_DOMAIN      Slipstream DNS tunnel domain (e.g., t.kingczin.me)
+  CARRIER_PRESET       cellcard | metfone | smart | fullstack
+  PROFILE_NAME         Custom profile/link name (replaces default remark)
+  CF_DOMAIN            Cloudflare domain / SNI / Host header
+  CF_EDGE_IP           Cloudflare Edge IP (Cellcard: 104.18.6.105, Metfone: 172.64.151.167)
+  DNS_TUNNEL_DOMAIN    Slipstream DNS tunnel domain (e.g., t.kingczin.me)
   XHTTP_PATH           XHTTP path (default: random /cdn-assets-XXXXXXXX)
   XRAY_PORT            Local Xray bind port (default: 10000)
   CF_CERT_FILE         Path to Cloudflare Origin Certificate PEM
@@ -87,25 +85,14 @@ validate_port() {
   [[ "$val" =~ ^[0-9]+$ ]] && (( val >= 1 && val <= 65535 )) || die "Invalid ${name}: '${val}' (must be 1-65535)."
 }
 
-normalize_preset() {
+validate_preset() {
   case "${1,,}" in
-    orange|cellcard) printf 'orange' ;;
-    red|metfone)     printf 'red' ;;
-    green|smart)     printf 'green' ;;
-    fullstack)       printf 'fullstack' ;;
-    *) die "Invalid --preset '${1}' (expected: orange, red, green, or fullstack)." ;;
-  esac
-}
-
-validate_green_engine() {
-  case "${1,,}" in
-    hysteria2|slipstream) ;;
-    *) die "Invalid --green-engine '${1}' (expected: hysteria2 or slipstream)." ;;
+    cellcard|metfone|smart|fullstack) ;;
+    *) die "Invalid --preset '${1}' (expected: cellcard, metfone, smart, or fullstack)." ;;
   esac
 }
 
 CLI_PRESET=""
-CLI_GREEN_ENGINE=""
 CLI_PROFILE_NAME=""
 CLI_ENABLE_WARP=""
 CLI_WARP_PORT=""
@@ -117,23 +104,14 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --preset)
       [[ $# -ge 2 ]] || die "--preset requires an argument."
-      CLI_PRESET="$(normalize_preset "$2")"
+      CLI_PRESET="${2,,}"
+      validate_preset "$CLI_PRESET"
       shift 2
       ;;
     --preset=*)
-      CLI_PRESET="$(normalize_preset "${1#*=}")"
-      shift
-      ;;
-    --green-engine)
-      [[ $# -ge 2 ]] || die "--green-engine requires an argument."
-      CLI_GREEN_ENGINE="${2,,}"
-      validate_green_engine "$CLI_GREEN_ENGINE"
-      shift 2
-      ;;
-    --green-engine=*)
-      CLI_GREEN_ENGINE="${1#*=}"
-      CLI_GREEN_ENGINE="${CLI_GREEN_ENGINE,,}"
-      validate_green_engine "$CLI_GREEN_ENGINE"
+      CLI_PRESET="${1#*=}"
+      CLI_PRESET="${CLI_PRESET,,}"
+      validate_preset "$CLI_PRESET"
       shift
       ;;
     --name)
@@ -223,7 +201,6 @@ DDNS_ENV="/usr/local/etc/xray/cf-ddns.env"
 
 # Preserve explicit env overrides before loading saved settings
 OVERRIDE_CARRIER_PRESET="${CARRIER_PRESET:-}"
-OVERRIDE_GREEN_ENGINE="${GREEN_ENGINE:-}"
 OVERRIDE_PROFILE_NAME="${PROFILE_NAME:-}"
 OVERRIDE_CF_DOMAIN="${CF_DOMAIN:-}"
 OVERRIDE_CF_EDGE_IP="${CF_EDGE_IP:-}"
@@ -252,8 +229,7 @@ fi
 PREV_ENABLE_WARP="${ENABLE_WARP:-false}"
 PREV_ENABLE_CF_FIREWALL="${ENABLE_CF_FIREWALL:-false}"
 
-[[ -n "$OVERRIDE_CARRIER_PRESET" ]]    && CARRIER_PRESET="$(normalize_preset "$OVERRIDE_CARRIER_PRESET")"
-[[ -n "$OVERRIDE_GREEN_ENGINE" ]]      && GREEN_ENGINE="${OVERRIDE_GREEN_ENGINE,,}"
+[[ -n "$OVERRIDE_CARRIER_PRESET" ]]    && CARRIER_PRESET="${OVERRIDE_CARRIER_PRESET,,}"
 [[ -n "$OVERRIDE_PROFILE_NAME" ]]      && PROFILE_NAME="$OVERRIDE_PROFILE_NAME"
 [[ -n "$OVERRIDE_CF_DOMAIN" ]]         && CF_DOMAIN="$OVERRIDE_CF_DOMAIN"
 [[ -n "$OVERRIDE_CF_EDGE_IP" ]]        && CF_EDGE_IP="$OVERRIDE_CF_EDGE_IP"
@@ -265,7 +241,6 @@ PREV_ENABLE_CF_FIREWALL="${ENABLE_CF_FIREWALL:-false}"
 [[ -n "$OVERRIDE_ENABLE_CF_FIREWALL" ]] && ENABLE_CF_FIREWALL="$OVERRIDE_ENABLE_CF_FIREWALL"
 
 [[ -n "$CLI_PRESET" ]]             && CARRIER_PRESET="$CLI_PRESET"
-[[ -n "$CLI_GREEN_ENGINE" ]]       && GREEN_ENGINE="$CLI_GREEN_ENGINE"
 [[ -n "$CLI_PROFILE_NAME" ]]       && PROFILE_NAME="$CLI_PROFILE_NAME"
 [[ -n "$CLI_ENABLE_WARP" ]]        && ENABLE_WARP="$CLI_ENABLE_WARP"
 [[ -n "$CLI_WARP_PORT" ]]          && WARP_PORT="$CLI_WARP_PORT"
@@ -286,79 +261,46 @@ if [[ "$INTERACTIVE" == true ]]; then
   echo -e "${CYAN}${BOLD}║            kingstealth — Guided All-in-One Setup             ║${NC}"
   echo -e "${CYAN}${BOLD}╚══════════════════════════════════════════════════════════════╝${NC}"
 
-  # Step 1: Color Preset (config options follow based on color)
+  # Step 1: Carrier / Mode Preset
   if [[ -z "${CARRIER_PRESET:-}" ]]; then
-    step "1" "Choose Color Preset"
-    echo -e "  ${BOLD}1) 🟠 Orange${NC}     — Cloudflare CDN (VLESS + XHTTP + TLS :443, Edge 104.18.6.105)"
-    hint "Curated CF Edge IP. Tip: add a Cloudflare Origin Rule if port 8443 is ever needed."
-    echo -e "  ${BOLD}2) 🔴 Red${NC}        — Cloudflare CDN (VLESS + XHTTP + TLS :443, Edge 172.64.151.167)"
-    hint "Standard CF Edge IP (backup: 104.16.125.32)."
-    echo -e "  ${BOLD}3) 🟢 Green${NC}      — Direct UDP 53 (Hysteria2 [Fastest] or Slipstream [DNS-encoded])"
-    hint "No CF Origin Cert or Nginx needed. Requires AWS Security Group UDP 53."
-    echo -e "  ${BOLD}4) 🌈 Full Stack${NC} — Cloudflare CDN (:443) + 🟢 Green (UDP 53) together"
-    hint "Deploys both TCP 443 CDN and UDP 53 on this EC2."
+    step "1" "Choose Carrier / Configuration Preset"
+    echo -e "  ${BOLD}1) Cellcard${NC}                 — Cloudflare CDN (VLESS + XHTTP + TLS :443)"
+    hint "Uses Cellcard-whitelisted CF Edge IP (104.18.6.105). Tip: add a CF Origin Rule if 8443 is needed."
+    echo -e "  ${BOLD}2) Metfone / General CF CDN${NC} — Cloudflare CDN (VLESS + XHTTP + TLS :443)"
+    hint "Uses standard CF Edge IP (172.64.151.167, backup: 104.16.125.32)."
+    echo -e "  ${BOLD}3) Smart (Slipstream UDP 53)${NC}— QUIC-over-DNS tunnel -> local Xray SOCKS5"
+    hint "No CF Origin Cert or Nginx needed. Requires CF DNS-only A+NS records & AWS SG UDP 53 (SlipNet app)."
+    echo -e "  ${BOLD}4) Full Stack (All-in-One)${NC}  — Cloudflare CDN (Cellcard/Metfone) + Smart Slipstream UDP 53"
+    hint "Deploys both TCP 443 CDN and UDP 53 DNS tunnel on this EC2."
     echo
-    read -rp "Select color [1-4, default 1]: " preset_choice
+    read -rp "Select preset [1-4, default 1]: " preset_choice
     case "${preset_choice:-1}" in
-      1) CARRIER_PRESET="orange" ;;
-      2) CARRIER_PRESET="red" ;;
-      3) CARRIER_PRESET="green" ;;
+      1) CARRIER_PRESET="cellcard" ;;
+      2) CARRIER_PRESET="metfone" ;;
+      3) CARRIER_PRESET="smart" ;;
       4) CARRIER_PRESET="fullstack" ;;
-      *) die "Invalid selection: ${preset_choice}" ;;
+      *) die "Invalid preset selection: ${preset_choice}" ;;
     esac
   fi
 fi
 
-CARRIER_PRESET="$(normalize_preset "${CARRIER_PRESET:-orange}")"
+CARRIER_PRESET="${CARRIER_PRESET:-cellcard}"
+validate_preset "$CARRIER_PRESET"
 
 NEEDS_CF_CDN=true
-NEEDS_GREEN_UDP=false
+NEEDS_SMART_DNS=false
 case "$CARRIER_PRESET" in
-  orange|red) NEEDS_CF_CDN=true;  NEEDS_GREEN_UDP=false ;;
-  green)      NEEDS_CF_CDN=false; NEEDS_GREEN_UDP=true ;;
-  fullstack)  NEEDS_CF_CDN=true;  NEEDS_GREEN_UDP=true ;;
+  cellcard|metfone) NEEDS_CF_CDN=true;  NEEDS_SMART_DNS=false ;;
+  smart)            NEEDS_CF_CDN=false; NEEDS_SMART_DNS=true ;;
+  fullstack)        NEEDS_CF_CDN=true;  NEEDS_SMART_DNS=true ;;
 esac
 
-# Choose Green UDP-53 engine (Hysteria2 vs Slipstream)
-if [[ "$NEEDS_GREEN_UDP" == true && "$INTERACTIVE" == true && -z "${GREEN_ENGINE:-}" ]]; then
-  echo
-  echo -e "${CYAN}${BOLD}==> Choose 🟢 Green Engine (UDP 53)${NC}"
-  echo -e "  ${BOLD}1) Hysteria2 + Salamander${NC} — Fastest direct UDP 53 (50-200+ Mbps, v2rayNG/NekoBox/Streisand)"
-  hint "Best choice when direct UDP 53 to EC2 IP works. Generates a hysteria2:// link + QR."
-  echo -e "  ${BOLD}2) Slipstream (QUIC-over-DNS)${NC} — DNS-disguised UDP 53 (works via resolvers or direct, SlipNet)"
-  hint "Best fallback if strict DNS-format DPI blocks raw QUIC on UDP 53."
-  echo
-  read -rp "Select engine [1-2, default 1]: " eng_choice
-  case "${eng_choice:-1}" in
-    1) GREEN_ENGINE="hysteria2" ;;
-    2) GREEN_ENGINE="slipstream" ;;
-    *) die "Invalid engine selection: ${eng_choice}" ;;
-  esac
-fi
-
-GREEN_ENGINE="${GREEN_ENGINE:-hysteria2}"
-[[ "$NEEDS_GREEN_UDP" == true ]] && validate_green_engine "$GREEN_ENGINE"
-
-NEEDS_SLIPSTREAM=false
-NEEDS_HYSTERIA2=false
-if [[ "$NEEDS_GREEN_UDP" == true ]]; then
-  if [[ "$GREEN_ENGINE" == "hysteria2" ]]; then
-    NEEDS_HYSTERIA2=true
-  else
-    NEEDS_SLIPSTREAM=true
-  fi
-fi
-NEEDS_XRAY=true
-if [[ "$NEEDS_CF_CDN" != true && "$NEEDS_SLIPSTREAM" != true ]]; then
-  NEEDS_XRAY=false
-fi
-
-# Default suggestions based on color preset
+# Default suggestions based on preset
 case "$CARRIER_PRESET" in
-  orange)    SUGGESTED_NAME="King-Orange-SG"; SUGGESTED_EDGE_IP="104.18.6.105" ;;
-  red)       SUGGESTED_NAME="King-Red-SG";    SUGGESTED_EDGE_IP="172.64.151.167" ;;
-  green)     SUGGESTED_NAME="King-Green-SG";  SUGGESTED_EDGE_IP="172.64.151.167" ;;
-  fullstack) SUGGESTED_NAME="King-Full-SG";   SUGGESTED_EDGE_IP="104.18.6.105" ;;
+  cellcard)  SUGGESTED_NAME="King-Cellcard-SG"; SUGGESTED_EDGE_IP="104.18.6.105" ;;
+  metfone)   SUGGESTED_NAME="King-Metfone-SG";  SUGGESTED_EDGE_IP="172.64.151.167" ;;
+  smart)     SUGGESTED_NAME="King-Smart-SG";    SUGGESTED_EDGE_IP="172.64.151.167" ;;
+  fullstack) SUGGESTED_NAME="King-Full-SG";     SUGGESTED_EDGE_IP="104.18.6.105" ;;
 esac
 
 TOTAL_STEPS=6
@@ -375,7 +317,7 @@ if [[ "$INTERACTIVE" == true ]]; then
     PROFILE_NAME="${PROFILE_NAME:-$SUGGESTED_NAME}"
   fi
 
-  # Step 3: Network & Domain Configuration (tailored by color + engine)
+  # Step 3: Domain & Edge IP prompts based on preset
   CUR_STEP=$((CUR_STEP + 1))
   step "${CUR_STEP}/${TOTAL_STEPS}" "Network & Domain Configuration (${CARRIER_PRESET})"
   if [[ "$NEEDS_CF_CDN" == true ]]; then
@@ -384,30 +326,28 @@ if [[ "$INTERACTIVE" == true ]]; then
       read -rp "Cloudflare Domain (e.g., kst.kingczin.me): " CF_DOMAIN
     fi
     if [[ -z "${CF_EDGE_IP:-}" ]]; then
-      if [[ "$CARRIER_PRESET" == "orange" || "$CARRIER_PRESET" == "fullstack" ]]; then
-        hint "104.18.6.105 is the Orange curated CF IP; 172.64.151.167 / 104.16.125.32 work for Red/general."
+      if [[ "$CARRIER_PRESET" == "cellcard" || "$CARRIER_PRESET" == "fullstack" ]]; then
+        hint "104.18.6.105 is Cellcard-whitelisted; 172.64.151.167 / 104.16.125.32 work for Metfone/general."
       else
-        hint "172.64.151.167 is the default Red CF Edge IP (backup: 104.16.125.32)."
+        hint "172.64.151.167 is the default CF Edge IP (backup: 104.16.125.32)."
       fi
       read -rp "Cloudflare Edge IP [default: ${SUGGESTED_EDGE_IP}]: " CF_EDGE_IP
       CF_EDGE_IP="${CF_EDGE_IP:-$SUGGESTED_EDGE_IP}"
     fi
   fi
 
-  if [[ "$NEEDS_SLIPSTREAM" == true ]]; then
+  if [[ "$NEEDS_SMART_DNS" == true ]]; then
     if [[ -z "${DNS_TUNNEL_DOMAIN:-}" ]]; then
       local_def_dns=""
       [[ -n "${CF_DOMAIN:-}" ]] && local_def_dns="t.${CF_DOMAIN}"
       hint "Needs Cloudflare DNS-only (Gray Cloud): A ns.<base> -> EC2 IP, NS ${local_def_dns:-t.<base>} -> ns.<base>."
       if [[ -n "$local_def_dns" ]]; then
-        read -rp "Slipstream DNS domain [default: ${local_def_dns}]: " DNS_TUNNEL_DOMAIN
+        read -rp "Smart Slipstream DNS domain [default: ${local_def_dns}]: " DNS_TUNNEL_DOMAIN
         DNS_TUNNEL_DOMAIN="${DNS_TUNNEL_DOMAIN:-$local_def_dns}"
       else
-        read -rp "Slipstream DNS domain (e.g., t.kingczin.me): " DNS_TUNNEL_DOMAIN
+        read -rp "Smart Slipstream DNS domain (e.g., t.kingczin.me): " DNS_TUNNEL_DOMAIN
       fi
     fi
-  elif [[ "$NEEDS_HYSTERIA2" == true && "$NEEDS_CF_CDN" != true ]]; then
-    info "Hysteria2 connects directly to your EC2 Public IP on UDP 53 (no domain required)."
   fi
 
   # Step 4: Cloudflare WARP egress (default: No)
@@ -454,8 +394,8 @@ if [[ "$NEEDS_CF_CDN" == true ]]; then
   [[ -n "${CF_DOMAIN:-}" ]] || die "CF_DOMAIN cannot be empty for preset '${CARRIER_PRESET}'."
   CF_EDGE_IP="${CF_EDGE_IP:-$SUGGESTED_EDGE_IP}"
 fi
-if [[ "$NEEDS_SLIPSTREAM" == true ]]; then
-  [[ -n "${DNS_TUNNEL_DOMAIN:-}" ]] || die "DNS_TUNNEL_DOMAIN cannot be empty for Slipstream."
+if [[ "$NEEDS_SMART_DNS" == true ]]; then
+  [[ -n "${DNS_TUNNEL_DOMAIN:-}" ]] || die "DNS_TUNNEL_DOMAIN cannot be empty for preset '${CARRIER_PRESET}'."
 fi
 
 XRAY_PORT="${XRAY_PORT:-10000}"
@@ -537,14 +477,12 @@ if [[ "$NEEDS_CF_CDN" == true ]]; then
 fi
 
 # ---------- 3. install / update Xray-core ------------------------------------
-if [[ "$NEEDS_XRAY" == true ]]; then
-  if command -v xray >/dev/null 2>&1 && systemctl list-unit-files | grep -q '^xray.service'; then
-    ok "Xray-core already installed: $(xray version | head -n1)"
-  else
-    info "Installing Xray-core via official installer..."
-    $SUDO bash -c "$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install
-    ok "Xray-core installed: $(xray version | head -n1)"
-  fi
+if command -v xray >/dev/null 2>&1 && systemctl list-unit-files | grep -q '^xray.service'; then
+  ok "Xray-core already installed: $(xray version | head -n1)"
+else
+  info "Installing Xray-core via official installer..."
+  $SUDO bash -c "$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install
+  ok "Xray-core installed: $(xray version | head -n1)"
 fi
 
 # ---------- 4. preserve existing clients or generate initial UUID ------------
@@ -635,94 +573,93 @@ if [[ "$ENABLE_WARP" == "true" ]]; then
 fi
 
 # ---------- 6. write hardened Xray config ------------------------------------
+info "Writing Xray config to $XRAY_CONFIG..."
 $SUDO install -d -m 755 /usr/local/etc/xray
-EXTRA_INBOUNDS="[]"
-if [[ "$NEEDS_XRAY" == true ]]; then
-  info "Writing Xray config to $XRAY_CONFIG..."
-  TMP_XRAY="${TMP_DIR}/config.json"
 
-  if [[ "$ENABLE_WARP" == "true" ]]; then
-    OUTBOUNDS_JSON="$(jq -nc --argjson warp_port "$WARP_PORT" '[
-      {
-        tag: "warp",
-        protocol: "socks",
-        settings: {
-          servers: [
-            { address: "127.0.0.1", port: $warp_port }
-          ]
-        }
-      },
-      { protocol: "freedom", tag: "direct" },
-      { protocol: "blackhole", tag: "block" }
-    ]')"
-  else
-    OUTBOUNDS_JSON='[
-      { "protocol": "freedom", "tag": "direct" },
-      { "protocol": "blackhole", "tag": "block" }
-    ]'
-  fi
+TMP_XRAY="${TMP_DIR}/config.json"
 
-  if [[ -f "$XRAY_CONFIG" ]]; then
-    EXTRA_INBOUNDS="$($SUDO jq -c '[.inbounds[]? | select(.tag == "dns-tunnel-socks")]' "$XRAY_CONFIG" 2>/dev/null || echo '[]')"
-  fi
-
-  if [[ "$NEEDS_CF_CDN" == true ]]; then
-    PRIMARY_INBOUNDS="$(jq -nc \
-      --argjson port "$XRAY_PORT" \
-      --argjson clients "$EXISTING_CLIENTS" \
-      --arg path "$XHTTP_PATH" \
-      '[
-        {
-          listen: "127.0.0.1",
-          port: $port,
-          protocol: "vless",
-          settings: {
-            clients: $clients,
-            decryption: "none"
-          },
-          streamSettings: {
-            network: "xhttp",
-            security: "none",
-            xhttpSettings: {
-              path: $path,
-              mode: "auto"
-            }
-          }
-        }
-      ]')"
-  else
-    PRIMARY_INBOUNDS="[]"
-  fi
-
-  jq -n \
-    --argjson primary_inbounds "$PRIMARY_INBOUNDS" \
-    --argjson extra_inbounds "$EXTRA_INBOUNDS" \
-    --argjson outbounds "$OUTBOUNDS_JSON" \
-    '{
-      log: { loglevel: "warning" },
-      inbounds: ($primary_inbounds + $extra_inbounds),
-      outbounds: $outbounds,
-      routing: {
-        domainStrategy: "IPIfNonMatch",
-        rules: [
-          {
-            type: "field",
-            ip: ["geoip:private"],
-            outboundTag: "block"
-          }
+if [[ "$ENABLE_WARP" == "true" ]]; then
+  OUTBOUNDS_JSON="$(jq -nc --argjson warp_port "$WARP_PORT" '[
+    {
+      tag: "warp",
+      protocol: "socks",
+      settings: {
+        servers: [
+          { address: "127.0.0.1", port: $warp_port }
         ]
       }
-    }' > "$TMP_XRAY"
-
-  info "Validating Xray config..."
-  if ! $SUDO xray run -test -config "$TMP_XRAY" >/dev/null 2>&1; then
-    $SUDO xray run -test -config "$TMP_XRAY" || true
-    die "Xray config validation failed. Existing config was NOT modified."
-  fi
-
-  $SUDO install -m 644 "$TMP_XRAY" "$XRAY_CONFIG"
-  ok "Xray config validated and installed."
+    },
+    { protocol: "freedom", tag: "direct" },
+    { protocol: "blackhole", tag: "block" }
+  ]')"
+else
+  OUTBOUNDS_JSON='[
+    { "protocol": "freedom", "tag": "direct" },
+    { "protocol": "blackhole", "tag": "block" }
+  ]'
 fi
+
+EXTRA_INBOUNDS="[]"
+if [[ -f "$XRAY_CONFIG" ]]; then
+  EXTRA_INBOUNDS="$($SUDO jq -c '[.inbounds[]? | select(.tag == "dns-tunnel-socks")]' "$XRAY_CONFIG" 2>/dev/null || echo '[]')"
+fi
+
+if [[ "$NEEDS_CF_CDN" == true ]]; then
+  PRIMARY_INBOUNDS="$(jq -nc \
+    --argjson port "$XRAY_PORT" \
+    --argjson clients "$EXISTING_CLIENTS" \
+    --arg path "$XHTTP_PATH" \
+    '[
+      {
+        listen: "127.0.0.1",
+        port: $port,
+        protocol: "vless",
+        settings: {
+          clients: $clients,
+          decryption: "none"
+        },
+        streamSettings: {
+          network: "xhttp",
+          security: "none",
+          xhttpSettings: {
+            path: $path,
+            mode: "auto"
+          }
+        }
+      }
+    ]')"
+else
+  PRIMARY_INBOUNDS="[]"
+fi
+
+jq -n \
+  --argjson primary_inbounds "$PRIMARY_INBOUNDS" \
+  --argjson extra_inbounds "$EXTRA_INBOUNDS" \
+  --argjson outbounds "$OUTBOUNDS_JSON" \
+  '{
+    log: { loglevel: "warning" },
+    inbounds: ($primary_inbounds + $extra_inbounds),
+    outbounds: $outbounds,
+    routing: {
+      domainStrategy: "IPIfNonMatch",
+      rules: [
+        {
+          type: "field",
+          ip: ["geoip:private"],
+          outboundTag: "block"
+        }
+      ]
+    }
+  }' > "$TMP_XRAY"
+
+info "Validating Xray config..."
+if ! $SUDO xray run -test -config "$TMP_XRAY" >/dev/null 2>&1; then
+  $SUDO xray run -test -config "$TMP_XRAY" || true
+  die "Xray config validation failed. Existing config was NOT modified."
+fi
+
+$SUDO install -m 644 "$TMP_XRAY" "$XRAY_CONFIG"
+ok "Xray config validated and installed."
 
 # Configure systemd boot ordering & reconnect hardening for WARP
 if [[ "$ENABLE_WARP" == "true" ]]; then
@@ -757,7 +694,6 @@ fi
 mkdir -p "$STATE_DIR"
 {
   printf 'CARRIER_PRESET=%q\n' "$CARRIER_PRESET"
-  printf 'GREEN_ENGINE=%q\n' "$GREEN_ENGINE"
   printf 'PROFILE_NAME=%q\n' "$PROFILE_NAME"
   printf 'CF_DOMAIN=%q\n' "${CF_DOMAIN:-}"
   printf 'CF_EDGE_IP=%q\n' "${CF_EDGE_IP:-$SUGGESTED_EDGE_IP}"
@@ -833,30 +769,26 @@ $SUDO sysctl --system >/dev/null 2>&1 || warn "Could not reload sysctl (BBR may 
 ok "TCP congestion control: $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo 'unknown')"
 
 # ---------- 9. start services ------------------------------------------------
-if [[ "$NEEDS_XRAY" == true || "$NEEDS_CF_CDN" == true ]]; then
-  info "Starting services..."
-  if [[ "$NEEDS_XRAY" == true ]]; then
-    $SUDO systemctl enable xray >/dev/null 2>&1
-    if [[ "$NEEDS_CF_CDN" == true || "$EXTRA_INBOUNDS" != "[]" ]]; then
-      $SUDO systemctl restart xray
-    fi
-  fi
-  if [[ "$NEEDS_CF_CDN" == true ]]; then
-    $SUDO systemctl enable nginx >/dev/null 2>&1
-    $SUDO systemctl restart nginx
-  fi
-  sleep 1
-
-  if [[ "$NEEDS_XRAY" == true && ( "$NEEDS_CF_CDN" == true || "$EXTRA_INBOUNDS" != "[]" ) ]] && ! systemctl is-active --quiet xray; then
-    $SUDO journalctl -u xray -n 40 --no-pager || true
-    die "Xray failed to start."
-  fi
-  if [[ "$NEEDS_CF_CDN" == true ]] && ! systemctl is-active --quiet nginx; then
-    $SUDO journalctl -u nginx -n 40 --no-pager || true
-    die "Nginx failed to start."
-  fi
-  ok "Core services are running."
+info "Starting services..."
+$SUDO systemctl enable xray >/dev/null 2>&1
+if [[ "$NEEDS_CF_CDN" == true || "$EXTRA_INBOUNDS" != "[]" ]]; then
+  $SUDO systemctl restart xray
 fi
+if [[ "$NEEDS_CF_CDN" == true ]]; then
+  $SUDO systemctl enable nginx >/dev/null 2>&1
+  $SUDO systemctl restart nginx
+fi
+sleep 1
+
+if [[ "$NEEDS_CF_CDN" == true || "$EXTRA_INBOUNDS" != "[]" ]] && ! systemctl is-active --quiet xray; then
+  $SUDO journalctl -u xray -n 40 --no-pager || true
+  die "Xray failed to start."
+fi
+if [[ "$NEEDS_CF_CDN" == true ]] && ! systemctl is-active --quiet nginx; then
+  $SUDO journalctl -u nginx -n 40 --no-pager || true
+  die "Nginx failed to start."
+fi
+ok "Core services are running."
 
 # ---------- 10. install helper commands & dashboard --------------------------
 SCRIPT_DIR=""
@@ -888,7 +820,6 @@ install_helper "del-user.sh" "/usr/local/bin/vless-del-user"
 install_helper "cf-firewall.sh" "/usr/local/bin/vless-cf-firewall"
 install_helper "cf-ddns.sh" "/usr/local/bin/vless-cf-ddns"
 install_helper "dns-tunnel.sh" "/usr/local/bin/vless-dns-tunnel"
-install_helper "hysteria2.sh" "/usr/local/bin/vless-hysteria2"
 install_helper "kingstealth.sh" "/usr/local/bin/kingstealth"
 
 # ---------- 10b. optional Cloudflare UFW firewall lock -----------------------
@@ -906,16 +837,11 @@ if [[ "$NEEDS_CF_CDN" == true ]]; then
   fi
 fi
 
-# ---------- 10c. Green UDP-53 engine (Hysteria2 or Slipstream) ---------------
-if [[ "$NEEDS_HYSTERIA2" == true ]]; then
-  [[ -x "/usr/local/bin/vless-hysteria2" ]] \
-    || die "vless-hysteria2 helper could not be installed."
-  info "Setting up Green Hysteria2 (UDP 53 + Salamander)..."
-  $SUDO /usr/local/bin/vless-hysteria2 --name "$PROFILE_NAME"
-elif [[ "$NEEDS_SLIPSTREAM" == true ]]; then
+# ---------- 10c. Smart Slipstream DNS Tunnel (smart / fullstack presets) -----
+if [[ "$NEEDS_SMART_DNS" == true ]]; then
   [[ -x "/usr/local/bin/vless-dns-tunnel" ]] \
     || die "vless-dns-tunnel helper could not be installed."
-  info "Setting up Green Slipstream DNS Tunnel (UDP 53)..."
+  info "Setting up Smart Slipstream DNS Tunnel (UDP 53)..."
   $SUDO /usr/local/bin/vless-dns-tunnel --domain "$DNS_TUNNEL_DOMAIN"
 fi
 
@@ -979,10 +905,8 @@ if [[ "$NEEDS_CF_CDN" == true ]]; then
   echo " - Cloudflare DNS -> A record (${CF_DOMAIN} -> ${PUBIP}) Proxied ON."
   echo " - AWS Security Group -> Allow TCP 443; keep port 80 closed."
 fi
-if [[ "$NEEDS_HYSTERIA2" == true ]]; then
-  echo " - Green Hysteria2 -> Ensure AWS SG UDP 53 is open; import the hysteria2:// link above."
-elif [[ "$NEEDS_SLIPSTREAM" == true ]]; then
-  echo " - Green Slipstream -> Ensure CF DNS-only A+NS records & AWS SG UDP 53 are open."
+if [[ "$NEEDS_SMART_DNS" == true ]]; then
+  echo " - Smart Slipstream -> Ensure CF DNS-only A+NS records & AWS SG UDP 53 are open."
 fi
 echo "=============================================================="
 
