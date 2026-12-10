@@ -115,12 +115,12 @@ bash <(curl -fsSL https://raw.githubusercontent.com/poVvisal/kingstealth/main/se
 
 Works as root or as a non-root user with `sudo`. The interactive wizard guides you through:
 
-1. **Carrier Preset (with hints):**
-   - **1) Cellcard** — Cloudflare CDN (`VLESS + XHTTP + TLS :443`) with Cellcard-whitelisted Edge IP (`104.18.6.105`).
-   - **2) Metfone / General CF CDN** — Cloudflare CDN (`VLESS + XHTTP + TLS :443`) with standard Edge IP (`172.64.151.167`).
-   - **3) Smart (Slipstream UDP 53)** — QUIC-over-DNS tunnel → local Xray SOCKS5 (skips Nginx & CF Origin Cert).
-   - **4) Full Stack** — Deploys both Cloudflare CDN TCP `443` and Smart Slipstream UDP `53`.
-2. **Custom Profile Name** — Choose your own link title (e.g., `King-Cellcard-SG`) instead of a generic default.
+1. **Network Preset (with hints):**
+   - **1) 🟠 Orange** — Cloudflare CDN (`VLESS + XHTTP + TLS :443`) with curated Edge IP (`104.18.6.105`).
+   - **2) 🔴 Red / General CF CDN** — Cloudflare CDN (`VLESS + XHTTP + TLS :443`) with standard Edge IP (`172.64.151.167`).
+   - **3) 🟢 Green (Slipstream UDP 53)** — QUIC-over-DNS tunnel → local Xray SOCKS5 (skips Nginx & CF Origin Cert).
+   - **4) Full Stack** — Deploys both Cloudflare CDN TCP `443` and 🟢 Green Slipstream UDP `53`.
+2. **Custom Profile Name** — Choose your own link title (e.g., `King-Orange-SG`) instead of a generic default.
 3. **Cloudflare WARP Egress** — Choose direct EC2 egress or Cloudflare WARP (with boot-reconnect hardening).
 4. **Cloudflare Port-443 UFW Firewall** — Optional Cloudflare-only TCP `443` lock with weekly auto-sync.
 5. **Cloudflare Auto-DDNS** — Optional automatic `A` record updates on boot (keeps DNS working if you stop/start EC2 without an Elastic IP).
@@ -138,7 +138,7 @@ kingstealth health   # One-click HTTP/2, ports, WARP & Slipstream check
 kingstealth links    # Print all VLESS links
 ```
 
-From the dashboard you can show links + QR codes, add/delete users, switch carrier Edge IP presets, toggle/restart WARP, sync UFW firewall, manage Smart Slipstream, configure Cloudflare Auto-DDNS, **back up / restore configs (`.tar.gz`)**, and view live logs.
+From the dashboard you can show links + QR codes, add/delete users, switch Edge IP presets (`🟠 Orange` / `🔴 Red`), toggle/restart WARP, sync UFW firewall, manage `🟢 Green` Slipstream, configure Cloudflare Auto-DDNS, **back up / restore configs (`.tar.gz`)**, and view live logs.
 
 ### Hide Origin IP Behind Cloudflare WARP (`--warp`)
 

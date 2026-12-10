@@ -18,7 +18,7 @@ From the shared library list (`lib/arm64-v8a/`), the app wraps several open-sour
 
 ---
 
-## 2. The Two Plans for Smart (UDP `53`) — Plus Direct UDP
+## 2. The Two Plans for 🟢 Green (UDP `53`) — Plus Direct UDP
 
 ### Plan A — Slipstream (QUIC-over-DNS) *(Already built in `dns-tunnel.sh`)*
 - **How it works:** Wraps QUIC streams inside DNS packets on **UDP `53`**, then forwards decoded traffic to your existing Xray-core's local authenticated SOCKS5 inbound (`127.0.0.1:10808`).
@@ -40,13 +40,13 @@ From the shared library list (`lib/arm64-v8a/`), the app wraps several open-sour
 - **Cons:**
   - **Slow** (~0.5–1 MB/s max, higher latency). Best for messaging, light browsing, or as a reliable backup when Slipstream is throttled.
 
-### Bonus Plan C — Hysteria2 on UDP `53` *(Only if Smart Allows Raw Non-DNS UDP `53`)*
+### Bonus Plan C — Hysteria2 on UDP `53` *(Only if 🟢 Green Allows Raw Non-DNS UDP `53`)*
 - **How it works:** Runs **Hysteria2** (native QUIC/HTTP3 with Salamander obfuscation) directly on UDP `53` (or a high UDP range).
 - **Pros:**
   - **Full line speed** (tens/hundreds of Mbps) and best packet-loss recovery.
   - Works in the **same clients** you already use for `kingstealth` (**v2rayNG**, **NekoBox**, **Streisand**, **Hiddify**).
 - **Cons:**
-  - **Does NOT pass through recursive DNS resolvers.** If Smart inspects UDP `53` for valid DNS packets or forces traffic through its own DNS resolver, Hysteria2 will be dropped (whereas Plan A and Plan B still work).
+  - **Does NOT pass through recursive DNS resolvers.** If the network inspects UDP `53` for valid DNS packets or forces traffic through its own DNS resolver, Hysteria2 will be dropped (whereas Plan A and Plan B still work).
 
 ---
 
@@ -54,7 +54,7 @@ From the shared library list (`lib/arm64-v8a/`), the app wraps several open-sour
 
 | Dimension | `kingstealth` Core (`setup.sh`) | Plan A: Slipstream (`dns-tunnel.sh`) | Plan B: DNSTT (Fallback) | Plan C: Hysteria2 (UDP `53`) |
 |---|---|---|---|---|
-| **Target Carrier** | **Cellcard** (CF IP whitelist, e.g. `104.18.6.105`) | **Smart** (UDP `53` / DNS) | **Smart** (strict DNS resolvers) | **Smart** (only if raw UDP `53` is open) |
+| **Target Profile** | **🟠 Orange / 🔴 Red** (CF CDN, e.g. `104.18.6.105` / `172.64.151.167`) | **🟢 Green** (UDP `53` / DNS) | **🟢 Green** (strict DNS resolvers) | **🟢 Green** (only if raw UDP `53` is open) |
 | **Protocol / Port** | VLESS + XHTTP (`packet-up`) / TCP `443` | QUIC-over-DNS / UDP `53` | Curve25519 + KCP over DNS / UDP `53` | QUIC + HTTP/3 (+ Salamander) / UDP `53` |
 | **Cloudflare CDN?** | **Yes** (Full Strict, hides EC2 IP) | **No** (DNS-only `A`+`NS`, exposes EC2 IP) | **No** (DNS-only `A`+`NS`, exposes EC2 IP) | **No** (direct to EC2 IP) |
 | **Typical Speed** | **Fast** (full CDN speed) | **Moderate–Fast** (~3–4 MB/s) | **Slow** (~0.5–1 MB/s) | **Very Fast** (full VPS speed) |
