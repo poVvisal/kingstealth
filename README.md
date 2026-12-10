@@ -36,17 +36,40 @@ Lightweight, idempotent automation for deploying a hardened **VLESS over XHTTP +
 
 ---
 
-## 🛠️ Installation
+## 🛠️ One-Link Guided Installation
 
-SSH into your AWS EC2 instance and run:
+SSH into your AWS EC2 instance (or open AWS EC2 Instance Connect) and run:
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/poVvisal/kingstealth/main/setup.sh)
 ```
 
-Works as root or as a non-root user with `sudo`.
+Works as root or as a non-root user with `sudo`. The interactive wizard guides you through:
 
-Re-running `setup.sh` preserves existing users, paths, certificates, and WARP mode.
+1. **Carrier Preset (with hints):**
+   - **1) Cellcard** — Cloudflare CDN (`VLESS + XHTTP + TLS :443`) with Cellcard-whitelisted Edge IP (`104.18.6.105`).
+   - **2) Metfone / General CF CDN** — Cloudflare CDN (`VLESS + XHTTP + TLS :443`) with standard Edge IP (`172.64.151.167`).
+   - **3) Smart (Slipstream UDP 53)** — QUIC-over-DNS tunnel → local Xray SOCKS5 (skips Nginx & CF Origin Cert).
+   - **4) Full Stack** — Deploys both Cloudflare CDN TCP `443` and Smart Slipstream UDP `53`.
+2. **Custom Profile Name** — Choose your own link title (e.g., `King-Cellcard-SG`) instead of a generic default.
+3. **Cloudflare WARP Egress** — Choose direct EC2 egress or Cloudflare WARP (with boot-reconnect hardening).
+4. **Cloudflare Port-443 UFW Firewall** — Optional Cloudflare-only TCP `443` lock with weekly auto-sync.
+5. **Cloudflare Auto-DDNS** — Optional automatic `A` record updates on boot (keeps DNS working if you stop/start EC2 without an Elastic IP).
+
+Re-running `setup.sh` preserves existing users, paths, certificates, and settings.
+
+### Terminal Dashboard (`kingstealth`)
+
+After installation, type **`kingstealth`** anytime in your EC2 terminal to open the interactive control center:
+
+```bash
+kingstealth          # Open interactive dashboard menu
+kingstealth status   # Live service & IP summary
+kingstealth health   # One-click HTTP/2, ports, WARP & Slipstream check
+kingstealth links    # Print all VLESS links
+```
+
+From the dashboard you can show links + QR codes, add/delete users, switch carrier Edge IP presets, toggle/restart WARP, sync UFW firewall, manage Smart Slipstream, configure Cloudflare Auto-DDNS, **back up / restore configs (`.tar.gz`)**, and view live logs.
 
 ### Hide Origin IP Behind Cloudflare WARP (`--warp`)
 
@@ -117,6 +140,43 @@ vless-cf-firewall --reset
 - Auto-detects your active SSH port(s) and ensures SSH is allowed **before** enabling UFW.
 - Validates fetched Cloudflare CIDR lists before modifying any existing UFW rules, prunes stale CIDRs with zero downtime, and removes broad `443/tcp Anywhere` rules.
 - Persists `ENABLE_CF_FIREWALL` in `settings.env` (pass `--no-cf-firewall` to `setup.sh` to undo).
+
+### Optional Slipstream DNS Tunnel (UDP 53 — Companion Script)
+
+To run a **Slipstream** (QUIC-over-DNS) tunnel on **UDP port `53`** alongside your Cloudflare TCP `443` setup—useful on carriers that allow DNS/UDP `53` without a Cloudflare CDN whitelist—run the companion script after `setup.sh`:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/poVvisal/kingstealth/main/dns-tunnel.sh)
+```
+
+- Downloads the prebuilt Linux `slipstream-server` release from `Mygod/slipstream-rust` (with SHA-256 verification).
+- Binds UDP `53` to the EC2 primary non-loopback IP (zero conflict with Ubuntu's `systemd-resolved` on `127.0.0.53:53`).
+- Forwards traffic into a local-only authenticated Xray SOCKS5 inbound (`127.0.0.1:10808`), inheriting Xray's `geoip:private` block and `--warp` egress (preserved across `setup.sh` re-runs).
+- Adds `53/udp` to UFW if UFW is active (leaving your TCP `443` Cloudflare lock intact).
+
+#### DNS & AWS Prerequisites for Slipstream
+
+1. **Cloudflare DNS (DNS-Only / Gray Cloud — NOT Proxied):**
+   - `A` record: `ns.yourdomain.com` → `<EC2 Public IP>`
+   - `NS` record: `t.yourdomain.com` → `ns.yourdomain.com`
+2. **AWS Security Group:** Allow inbound **UDP `53`** (`0.0.0.0/0`).
+   *(Note: Unlike your TCP `443` Cloudflare path, UDP `53` / DNS-only records expose your EC2's public IP.)*
+
+#### Managing Slipstream & SlipNet Client
+
+```bash
+# Show service status, Xray SOCKS5 credentials, and UFW rule count
+vless-dns-tunnel --status
+
+# Rotate SOCKS5 credentials or update slipstream-server binary
+vless-dns-tunnel --rotate-creds
+vless-dns-tunnel --update-binary
+
+# Remove Slipstream, its Xray SOCKS5 inbound, and UDP 53 UFW rule
+vless-dns-tunnel --remove
+```
+
+On Android, use **SlipNet** with Transport `Slipstream`, your tunnel domain (`t.yourdomain.com`), a DNS resolver (`8.8.8.8:53` or direct `<EC2 Public IP>:53`), and the SOCKS5 username/password printed by `vless-dns-tunnel --status`.
 
 ### Non-interactive / Pre-populated Certificate Files
 
@@ -326,10 +386,13 @@ GitHub: https://github.com/poVvisal/kingstealth
 
 | Script | Raw URL |
 |---|---|
-| Setup | https://raw.githubusercontent.com/poVvisal/kingstealth/main/setup.sh |
+| Setup (All-in-One) | https://raw.githubusercontent.com/poVvisal/kingstealth/main/setup.sh |
+| Terminal Dashboard | https://raw.githubusercontent.com/poVvisal/kingstealth/main/kingstealth.sh |
 | Add User | https://raw.githubusercontent.com/poVvisal/kingstealth/main/add-user.sh |
 | Delete / List Users | https://raw.githubusercontent.com/poVvisal/kingstealth/main/del-user.sh |
 | CF Port-443 Firewall | https://raw.githubusercontent.com/poVvisal/kingstealth/main/cf-firewall.sh |
+| CF Auto-DDNS | https://raw.githubusercontent.com/poVvisal/kingstealth/main/cf-ddns.sh |
+| Slipstream DNS Tunnel | https://raw.githubusercontent.com/poVvisal/kingstealth/main/dns-tunnel.sh |
 | Uninstall | https://raw.githubusercontent.com/poVvisal/kingstealth/main/uninstall.sh |
 
 ---

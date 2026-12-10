@@ -25,8 +25,8 @@ print the vless:// XHTTP+TLS import link + QR code.
 
 Arguments:
   label          Optional user label (e.g., alice). Stored as "email" in Xray
-                 config and used as the link title (#<label>, or
-                 #AWS-VLESS-XHTTP-CF when unlabeled).
+                 config and used as the link title (#<label>, or your saved
+                 PROFILE_NAME when unlabeled).
 
 Environment overrides:
   CF_DOMAIN      Override Cloudflare domain / SNI / Host header.
@@ -84,6 +84,10 @@ done
 [[ -n "$OVERRIDE_CF_EDGE_IP" ]] && CF_EDGE_IP="$OVERRIDE_CF_EDGE_IP"
 [[ -n "$OVERRIDE_XHTTP_PATH" ]] && XHTTP_PATH="$OVERRIDE_XHTTP_PATH"
 
+if [[ "$($SUDO jq -r '.inbounds[0].protocol // empty' "$XRAY_CONFIG")" != "vless" ]]; then
+  die "No VLESS+XHTTP inbound found in $XRAY_CONFIG (Smart-only mode?). Run setup.sh with a Cloudflare CDN preset first."
+fi
+
 if [[ -z "${XHTTP_PATH:-}" ]]; then
   XHTTP_PATH="$($SUDO jq -r '.inbounds[0].streamSettings.xhttpSettings.path // empty' "$XRAY_CONFIG")"
 fi
@@ -100,6 +104,11 @@ if [[ -z "${CF_EDGE_IP:-}" ]]; then
     read -rp "Enter Cloudflare Edge IP [default: 172.64.151.167]: " CF_EDGE_IP
   fi
   CF_EDGE_IP="${CF_EDGE_IP:-172.64.151.167}"
+fi
+
+DEFAULT_REMARK="${PROFILE_NAME:-KingStealth}"
+if [[ -z "$USER_LABEL" && -t 0 ]]; then
+  read -rp "Enter user/profile name [default: ${DEFAULT_REMARK}]: " USER_LABEL
 fi
 
 if [[ -n "$USER_LABEL" ]]; then
@@ -122,7 +131,7 @@ else
   $SUDO jq --arg id "$NEW_UUID" \
     '.inbounds[0].settings.clients += [{"id": $id, "flow": ""}]' \
     "$XRAY_CONFIG" > "$TMP_CONFIG"
-  REMARK="AWS-VLESS-XHTTP-CF"
+  REMARK="${DEFAULT_REMARK}"
 fi
 
 info "Validating updated Xray config..."

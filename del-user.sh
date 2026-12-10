@@ -30,7 +30,8 @@ Manage existing VLESS users in Xray-core.
 Options:
   -l, --list     List all configured users (label and UUID).
       --links    Print vless:// import URLs for all configured users.
-                 Uses #<label> as the link title (or #AWS-VLESS-XHTTP-CF if unlabeled).
+                 Uses #<label> as the link title (or your saved PROFILE_NAME).
+      --qr       Also print terminal QR codes when used with --links.
   -y, --yes      Skip confirmation prompt when deleting a user.
       --force    Allow deleting the last remaining user.
   -h, --help     Show this help message.
@@ -46,6 +47,7 @@ MODE=""
 TARGET=""
 AUTO_YES=false
 FORCE=false
+SHOW_QR=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -57,6 +59,10 @@ while [[ $# -gt 0 ]]; do
     --links)
       [[ -z "$MODE" || "$MODE" == "links" ]] || die "Cannot combine --links with --${MODE}."
       MODE="links"
+      shift
+      ;;
+    --qr)
+      SHOW_QR=true
       shift
       ;;
     -y|--yes)
@@ -183,12 +189,22 @@ if [[ "$MODE" == "links" ]]; then
 
   load_settings
   ENCODED_PATH="$(printf '%s' "$XHTTP_PATH" | jq -sRr @uri)"
+  DEFAULT_REMARK="${PROFILE_NAME:-KingStealth}"
 
   while IFS=$'\t' read -r uuid label; do
-    remark="${label:-AWS-VLESS-XHTTP-CF}"
+    remark="${label:-$DEFAULT_REMARK}"
     encoded_remark="$(printf '%s' "$remark" | jq -sRr @uri)"
     vless_url="vless://${uuid}@${CF_EDGE_IP}:443?encryption=none&security=tls&sni=${CF_DOMAIN}&fp=chrome&alpn=h2&type=xhttp&host=${CF_DOMAIN}&path=${ENCODED_PATH}&mode=packet-up#${encoded_remark}"
-    echo "${vless_url}"
+    if [[ "$SHOW_QR" == true ]]; then
+      echo -e "${CYAN}--- ${remark} (${CF_EDGE_IP}) ---${NC}"
+      echo -e "${YELLOW}${vless_url}${NC}"
+      if command -v qrencode >/dev/null 2>&1; then
+        qrencode -t ANSIUTF8 "$vless_url"
+      fi
+      echo
+    else
+      echo "${vless_url}"
+    fi
   done < <(printf '%s' "$CLIENTS_JSON" | jq -r '.[] | [.id, (.email // "")] | @tsv')
   exit 0
 fi

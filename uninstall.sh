@@ -63,6 +63,23 @@ if [[ -e /usr/local/bin/vless-cf-firewall ]] \
   CF_FW_PRESENT=true
 fi
 
+DNS_TUNNEL_PRESENT=false
+if [[ -e /usr/local/bin/slipstream-server ]] \
+  || [[ -e /usr/local/bin/vless-dns-tunnel ]] \
+  || [[ -d /etc/slipstream ]] \
+  || [[ -f /etc/systemd/system/kingstealth-dns-tunnel.service ]] \
+  || (command -v ufw >/dev/null 2>&1 && $SUDO ufw status numbered 2>/dev/null | grep -q '# kingstealth-dns-tunnel'); then
+  DNS_TUNNEL_PRESENT=true
+fi
+
+DDNS_PRESENT=false
+if [[ -e /usr/local/bin/vless-cf-ddns ]] \
+  || [[ -f /usr/local/etc/xray/cf-ddns.env ]] \
+  || [[ -f /etc/systemd/system/kingstealth-ddns.timer ]] \
+  || [[ -f /etc/systemd/system/kingstealth-ddns.service ]]; then
+  DDNS_PRESENT=true
+fi
+
 echo
 echo "=============================================================="
 echo -e "${YELLOW} VLESS + XHTTP + Nginx Uninstaller${NC}"
@@ -75,10 +92,16 @@ fi
 if [[ "$CF_FW_PRESENT" == true ]]; then
   echo "   - Cloudflare UFW 443 rules (kingstealth-cf) & weekly sync timer (SSH/UFW kept)"
 fi
+if [[ "$DNS_TUNNEL_PRESENT" == true ]]; then
+  echo "   - Slipstream DNS tunnel (kingstealth-dns-tunnel.service, /etc/slipstream, UDP 53 UFW rule)"
+fi
+if [[ "$DDNS_PRESENT" == true ]]; then
+  echo "   - Cloudflare Auto-DDNS (kingstealth-ddns.{service,timer}, cf-ddns.env)"
+fi
 echo "   - Nginx config: /etc/nginx/sites-{available,enabled}/vless-xhttp.conf"
 echo "   - Cloudflare Origin Certs: /etc/ssl/cloudflare"
 echo "   - BBR sysctl drop-in: /etc/sysctl.d/99-vless-bbr.conf"
-echo "   - Helpers: /usr/local/bin/vless-{add-user,del-user,cf-firewall}"
+echo "   - Helpers: /usr/local/bin/{kingstealth,vless-add-user,vless-del-user,vless-cf-firewall,vless-cf-ddns,vless-dns-tunnel}"
 echo "   - Saved state directory: ~/.vless-config"
 echo
 echo " Shared apt packages (nginx, curl, jq, openssl, uuid-runtime, qrencode, ufw)"
@@ -153,6 +176,55 @@ if [[ "$WARP_PRESENT" == true ]]; then
   ok "Cloudflare WARP removed."
 fi
 
+# ---------- 1c. stop & remove Slipstream DNS tunnel (if installed) -----------
+if [[ "$DNS_TUNNEL_PRESENT" == true ]]; then
+  info "Removing Slipstream DNS tunnel..."
+  if [[ -x /usr/local/bin/vless-dns-tunnel ]]; then
+    $SUDO /usr/local/bin/vless-dns-tunnel --remove || warn "vless-dns-tunnel --remove errored; cleaning up manually."
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl is-active --quiet kingstealth-dns-tunnel 2>/dev/null && $SUDO systemctl stop kingstealth-dns-tunnel || true
+    systemctl is-enabled --quiet kingstealth-dns-tunnel 2>/dev/null && $SUDO systemctl disable kingstealth-dns-tunnel >/dev/null 2>&1 || true
+  fi
+  $SUDO rm -rf /etc/slipstream /usr/local/bin/slipstream-server /usr/local/bin/vless-dns-tunnel /etc/systemd/system/kingstealth-dns-tunnel.service
+  if command -v systemctl >/dev/null 2>&1; then
+    $SUDO systemctl daemon-reload || true
+    $SUDO systemctl reset-failed kingstealth-dns-tunnel 2>/dev/null || true
+  fi
+  if command -v ufw >/dev/null 2>&1; then
+    DNS_RULE_NUMS="$($SUDO ufw status numbered 2>/dev/null | awk '
+      index($0, "# kingstealth-dns-tunnel") > 0 && /^\[[[:space:]]*[0-9]+\]/ {
+        n = $0
+        sub(/^\[[[:space:]]*/, "", n)
+        sub(/\].*$/, "", n)
+        print n
+      }' | sort -nr || true)"
+    for num in $DNS_RULE_NUMS; do
+      $SUDO ufw --force delete "$num" >/dev/null || true
+    done
+    $SUDO ufw status 2>/dev/null | grep -q '^Status: active' && $SUDO ufw reload >/dev/null || true
+  fi
+  ok "Slipstream DNS tunnel removed."
+fi
+
+# ---------- 1d. stop & remove Cloudflare Auto-DDNS (if installed) ------------
+if [[ "$DDNS_PRESENT" == true ]]; then
+  info "Removing Cloudflare Auto-DDNS..."
+  if [[ -x /usr/local/bin/vless-cf-ddns ]]; then
+    $SUDO /usr/local/bin/vless-cf-ddns --remove || true
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    $SUDO systemctl disable --now kingstealth-ddns.timer >/dev/null 2>&1 || true
+    $SUDO systemctl disable kingstealth-ddns.service >/dev/null 2>&1 || true
+  fi
+  $SUDO rm -f /etc/systemd/system/kingstealth-ddns.service /etc/systemd/system/kingstealth-ddns.timer /usr/local/etc/xray/cf-ddns.env /usr/local/bin/vless-cf-ddns
+  if command -v systemctl >/dev/null 2>&1; then
+    $SUDO systemctl daemon-reload || true
+    $SUDO systemctl reset-failed kingstealth-ddns.service kingstealth-ddns.timer 2>/dev/null || true
+  fi
+  ok "Cloudflare Auto-DDNS removed."
+fi
+
 # ---------- 2. remove Nginx vhost & certs ------------------------------------
 $SUDO rm -f /etc/nginx/sites-enabled/vless-xhttp.conf /etc/nginx/sites-available/vless-xhttp.conf
 if command -v nginx >/dev/null 2>&1 && systemctl is-active --quiet nginx 2>/dev/null; then
@@ -202,7 +274,7 @@ if [[ -f /etc/sysctl.d/99-vless-bbr.conf ]]; then
   ok "Removed BBR sysctl config."
 fi
 
-for bin in /usr/local/bin/vless-add-user /usr/local/bin/vless-del-user /usr/local/bin/vless-cf-firewall; do
+for bin in /usr/local/bin/kingstealth /usr/local/bin/vless-add-user /usr/local/bin/vless-del-user /usr/local/bin/vless-cf-firewall /usr/local/bin/vless-cf-ddns /usr/local/bin/vless-dns-tunnel; do
   if [[ -e "$bin" || -L "$bin" ]]; then
     $SUDO rm -f "$bin"
     ok "Removed $bin."
