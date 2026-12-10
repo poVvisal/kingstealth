@@ -507,11 +507,11 @@ else
   ok "Generated Slipstream TLS certificate and key."
 fi
 
-if [[ ! -s "$SLIPSTREAM_SEED" ]]; then
-  TMP_SEED="${TMP_DIR}/reset-seed"
-  openssl rand 32 > "$TMP_SEED"
-  $SUDO install -m 600 "$TMP_SEED" "$SLIPSTREAM_SEED"
-  ok "Generated persistent Slipstream stateless reset seed."
+# Let slipstream-server create & persist its own UTF-8 reset-seed file;
+# clean up any non-UTF-8/binary seed left over from an earlier run.
+if [[ -f "$SLIPSTREAM_SEED" ]] && LC_ALL=C grep -q '[^[:print:][:space:]]' "$SLIPSTREAM_SEED" 2>/dev/null; then
+  warn "Removing invalid binary reset-seed at ${SLIPSTREAM_SEED} (slipstream-server will regenerate it)."
+  $SUDO rm -f "$SLIPSTREAM_SEED"
 fi
 
 # 4. Preserve or generate local SOCKS5 credentials & upsert Xray inbound
