@@ -47,7 +47,10 @@ Commands:
   (none)     Open interactive dashboard menu
   status     Show live service & configuration status
   health     Run one-click health check
-  links      Print all VLESS client links
+  links      Print all VLESS / Green client links
+  restart    Cleanly restart all installed kingstealth services (zero errors)
+  nuke       Stop & wipe all kingstealth services/configs cleanly (keeps SSH)
+  reboot     Reboot the EC2 instance (with confirmation)
   -h, --help Show this help message
 EOF
 }
@@ -320,31 +323,71 @@ action_firewall_menu() {
 }
 
 # ---------- 7. Green UDP-53 menu (Hysteria2 / Slipstream switcher) -----------
+troubleshoot_udp53() {
+  echo
+  info "Processes currently bound on UDP port 53:"
+  $SUDO ss -ulnp 2>/dev/null | grep ':53\b' || echo "  (none)"
+  echo
+  echo -e "  ${DIM}Note: 127.0.0.53:53 / 127.0.0.54:53 (systemd-resolved) is loopback-only and does NOT conflict.${NC}"
+  echo
+  echo "  1) Stop kingstealth-hysteria2 & kingstealth-dns-tunnel (cleanly free UDP 53)"
+  echo "  2) Force-kill any stray hysteria / slipstream processes"
+  echo "  0) Back"
+  read -rp "Select [0-2]: " t_choice
+  case "${t_choice:-0}" in
+    1)
+      $SUDO systemctl stop kingstealth-hysteria2 kingstealth-dns-tunnel 2>/dev/null || true
+      ok "Stopped both UDP-53 services."
+      $SUDO ss -ulnp 2>/dev/null | grep ':53\b' || echo "  UDP 53 is completely free."
+      ;;
+    2)
+      $SUDO systemctl stop kingstealth-hysteria2 kingstealth-dns-tunnel 2>/dev/null || true
+      $SUDO pkill -9 -f 'slipstream-serv' 2>/dev/null || true
+      $SUDO pkill -9 -x 'hysteria' 2>/dev/null || true
+      ok "Killed any stray hysteria/slipstream processes."
+      $SUDO ss -ulnp 2>/dev/null | grep ':53\b' || echo "  UDP 53 is completely free."
+      ;;
+    *) ;;
+  esac
+}
+
 action_slipstream_menu() {
   echo
   echo -e "${BOLD}🟢 Green UDP 53 (Hysteria2 / Slipstream Switcher):${NC}"
   echo "  1) Install / Switch to Hysteria2 (UDP 53 + Salamander — Fastest)"
-  echo "  2) Show Hysteria2 Link & QR Code"
-  echo "  3) Install / Switch to Slipstream (QUIC-over-DNS UDP 53 — Fallback)"
-  echo "  4) Show Slipstream Status & SlipNet Credentials"
-  echo "  5) Rotate Hysteria2 or Slipstream Credentials"
-  echo "  6) Remove Hysteria2"
-  echo "  7) Remove Slipstream"
+  echo "  2) Switch Hysteria2 Mode (Plain QUIC --no-obfs vs Salamander --obfs)"
+  echo "  3) Show Hysteria2 Link & QR Code"
+  echo "  4) Install / Switch to Slipstream (QUIC-over-DNS UDP 53 — Auto-installs Xray if needed)"
+  echo "  5) Show Slipstream Status & SlipNet Credentials"
+  echo "  6) Rotate Hysteria2 or Slipstream Credentials"
+  echo "  7) Troubleshoot & Free UDP Port 53"
+  echo "  8) Remove Hysteria2 or Slipstream"
   echo "  0) Back"
-  read -rp "Select [0-7]: " s_choice
+  read -rp "Select [0-8]: " s_choice
   case "${s_choice:-0}" in
     1) run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh ;;
-    2) run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --link ;;
-    3) run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh ;;
-    4) run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh --status ;;
-    5)
+    2)
+      echo "  a) Plain QUIC (--no-obfs)   b) Salamander obfuscation (--obfs)"
+      read -rp "Choose [a/b]: " om
+      [[ "${om,,}" == "a" ]] && run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --no-obfs
+      [[ "${om,,}" == "b" ]] && run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --obfs
+      ;;
+    3) run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --link ;;
+    4) run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh ;;
+    5) run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh --link ;;
+    6)
       echo "  a) Rotate Hysteria2 creds   b) Rotate Slipstream creds"
       read -rp "Choose [a/b]: " rc
       [[ "${rc,,}" == "a" ]] && run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --rotate-creds
       [[ "${rc,,}" == "b" ]] && run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh --rotate-creds
       ;;
-    6) run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --remove ;;
-    7) run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh --remove ;;
+    7) troubleshoot_udp53 ;;
+    8)
+      echo "  a) Remove Hysteria2   b) Remove Slipstream"
+      read -rp "Choose [a/b]: " rm_c
+      [[ "${rm_c,,}" == "a" ]] && run_remote_or_local /usr/local/bin/vless-hysteria2 hysteria2.sh --remove
+      [[ "${rm_c,,}" == "b" ]] && run_remote_or_local /usr/local/bin/vless-dns-tunnel dns-tunnel.sh --remove
+      ;;
     *) ;;
   esac
 }
@@ -477,12 +520,93 @@ action_health_and_logs() {
   esac
 }
 
+# ---------- 11. Server Control (Restart All / Nuke / Reboot) -----------------
+restart_all_services() {
+  info "Restarting all installed kingstealth services cleanly..."
+  local restarted=0
+  local unit
+  for unit in warp-svc xray nginx kingstealth-hysteria2 kingstealth-dns-tunnel; do
+    if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files 2>/dev/null | grep -q "^${unit}.service"; then
+      if systemctl is-enabled --quiet "${unit}.service" 2>/dev/null || systemctl is-active --quiet "${unit}.service" 2>/dev/null; then
+        $SUDO systemctl restart "${unit}.service" 2>/dev/null \
+          && ok "Restarted ${unit}.service" \
+          || warn "Could not restart ${unit}.service (check logs)"
+        if [[ "$unit" == "warp-svc" ]] && command -v warp-cli >/dev/null 2>&1; then
+          $SUDO warp-cli --accept-tos connect >/dev/null 2>&1 || true
+        fi
+        restarted=$((restarted + 1))
+      fi
+    fi
+  done
+  if (( restarted == 0 )); then
+    warn "No active kingstealth services found to restart."
+  else
+    ok "Done (${restarted} service(s) restarted cleanly)."
+  fi
+}
+
+nuke_kingstealth() {
+  local reinstall="${1:-false}"
+  echo
+  warn "NUKE will stop and remove ALL kingstealth services, configs, certs, binaries, and proxy UFW rules (SSH stays safe)."
+  if [[ -t 0 ]]; then
+    read -rp "Type 'NUKE' to confirm: " confirm || return
+    [[ "$confirm" == "NUKE" ]] || { info "Cancelled."; return; }
+  fi
+
+  info "Stopping services & clearing any stray processes..."
+  for unit in kingstealth-hysteria2 kingstealth-dns-tunnel kingstealth-ddns.timer kingstealth-ddns xray nginx warp-svc; do
+    $SUDO systemctl stop "$unit" 2>/dev/null || true
+  done
+  $SUDO pkill -9 -f 'slipstream-serv' 2>/dev/null || true
+  $SUDO pkill -9 -x 'hysteria' 2>/dev/null || true
+
+  run_remote_or_local /usr/local/bin/kingstealth-uninstall-noop uninstall.sh --yes || true
+  ok "EC2 kingstealth stack nuked cleanly (SSH untouched)."
+
+  if [[ "$reinstall" == "true" ]]; then
+    info "Launching fresh setup.sh..."
+    local tmp_setup
+    tmp_setup="$(mktemp)"
+    curl -fsSL "${RAW_BASE}/setup.sh" -o "$tmp_setup" && bash "$tmp_setup"
+    rm -f "$tmp_setup"
+  fi
+}
+
+action_server_control() {
+  echo
+  echo -e "${BOLD}Server Control (EC2):${NC}"
+  echo "  1) Restart All Installed Services (clean, zero errors)"
+  echo "  2) Reboot EC2 Instance (sudo reboot)"
+  echo "  3) Nuke kingstealth (wipe everything cleanly, keep SSH)"
+  echo "  4) Nuke & Fresh Reinstall (wipe + launch setup.sh)"
+  echo "  0) Back"
+  read -rp "Select [0-4]: " sc_choice
+  case "${sc_choice:-0}" in
+    1) restart_all_services ;;
+    2)
+      read -rp "Reboot this EC2 instance now? [y/N]: " rb
+      [[ "${rb,,}" =~ ^(y|yes)$ ]] && { info "Rebooting EC2..."; $SUDO reboot; }
+      ;;
+    3) nuke_kingstealth false; exit 0 ;;
+    4) nuke_kingstealth true; exit 0 ;;
+    *) ;;
+  esac
+}
+
 # ---------- direct subcommand dispatch ---------------------------------------
 if [[ $# -gt 0 ]]; then
   case "$1" in
-    status) print_status_box; exit 0 ;;
-    health) run_health_check; exit 0 ;;
-    links)  run_remote_or_local /usr/local/bin/vless-del-user del-user.sh --links; exit 0 ;;
+    status)  print_status_box; exit 0 ;;
+    health)  run_health_check; exit 0 ;;
+    links)   run_remote_or_local /usr/local/bin/vless-del-user del-user.sh --links; exit 0 ;;
+    restart) restart_all_services; exit 0 ;;
+    nuke)    nuke_kingstealth false; exit 0 ;;
+    reboot)
+      read -rp "Reboot this EC2 instance now? [y/N]: " rb
+      [[ "${rb,,}" =~ ^(y|yes)$ ]] && { info "Rebooting EC2..."; $SUDO reboot; }
+      exit 0
+      ;;
     -h|--help) usage; exit 0 ;;
     *) die "Unknown command: $1 (use --help for usage)" ;;
   esac
@@ -501,6 +625,7 @@ while true; do
   echo -e "  ${BOLD}8)${NC} Cloudflare Auto-DDNS (EC2 Stop/Start)"
   echo -e "  ${BOLD}9)${NC} Backup / Restore Config (.tar.gz)"
   echo -e "  ${BOLD}10)${NC} Health Check & Live Logs"
+  echo -e "  ${BOLD}11)${NC} Server Control (Restart All / Nuke & Reinstall / Reboot EC2)"
   echo -e "  ${BOLD}0)${NC} Uninstall kingstealth"
   echo -e "  ${DIM}q) Quit${NC}"
   echo
@@ -516,6 +641,7 @@ while true; do
     8)  action_ddns_menu; pause_enter ;;
     9)  action_backup_restore; pause_enter ;;
     10) action_health_and_logs; pause_enter ;;
+    11) action_server_control; pause_enter ;;
     0)  run_remote_or_local /usr/local/bin/kingstealth-uninstall-noop uninstall.sh; exit 0 ;;
     q|Q) echo "Bye!"; exit 0 ;;
     *)  warn "Invalid option: $choice"; sleep 1 ;;

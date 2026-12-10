@@ -374,7 +374,7 @@ fi
 
 # Auto-stop Slipstream if it is currently occupying the same UDP port
 if systemctl is-active --quiet kingstealth-dns-tunnel 2>/dev/null; then
-  if command -v ss >/dev/null 2>&1 && ss -H -ulnp 2>/dev/null | grep -q ":${HY2_PORT} .*slipstream-serv"; then
+  if command -v ss >/dev/null 2>&1 && $SUDO ss -H -ulnp 2>/dev/null | grep -q ":${HY2_PORT} .*slipstream-serv"; then
     info "Stopping Slipstream (kingstealth-dns-tunnel) to free UDP port ${HY2_PORT} for Hysteria2..."
     $SUDO systemctl stop kingstealth-dns-tunnel || true
     $SUDO systemctl disable kingstealth-dns-tunnel >/dev/null 2>&1 || true
@@ -382,16 +382,16 @@ if systemctl is-active --quiet kingstealth-dns-tunnel 2>/dev/null; then
   fi
 fi
 
-# Check for any other UDP port conflict on the exact bind IP
+# Check for any other UDP port conflict on the exact bind IP (use $SUDO so process names are visible)
 if command -v ss >/dev/null 2>&1; then
-  CONFLICT="$(ss -H -ulnp 2>/dev/null | awk -v host="$HY2_LISTEN_HOST" -v port="$HY2_PORT" '
+  CONFLICT="$($SUDO ss -H -ulnp 2>/dev/null | awk -v host="$HY2_LISTEN_HOST" -v port="$HY2_PORT" '
     $4 == host ":" port || $4 == "0.0.0.0:" port || $4 == "*:" port || $4 == "[::]:" port {
       if ($0 !~ /hysteria/) print $0
     }' || true)"
   if [[ -n "$CONFLICT" ]]; then
     warn "Another process appears to be bound on UDP port ${HY2_PORT}:"
     printf '%s\n' "$CONFLICT"
-    die "Free UDP port ${HY2_PORT} or pass --port / --listen-host before continuing."
+    die "Free UDP port ${HY2_PORT} (or use 'kingstealth' -> 7 -> Troubleshoot UDP 53) or pass --port / --listen-host."
   fi
 fi
 
