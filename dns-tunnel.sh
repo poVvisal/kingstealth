@@ -477,7 +477,7 @@ fi
 if command -v ss >/dev/null 2>&1; then
   CONFLICT="$(ss -H -ulnp 2>/dev/null | awk -v host="$DNS_LISTEN_HOST" -v port="$DNS_LISTEN_PORT" '
     $4 == host ":" port || $4 == "0.0.0.0:" port || $4 == "*:" port || $4 == "[::]:" port {
-      if ($0 !~ /slipstream-server/) print $0
+      if ($0 !~ /slipstream-serv/) print $0
     }' || true)"
   if [[ -n "$CONFLICT" ]]; then
     warn "Another process appears to be bound on UDP port ${DNS_LISTEN_PORT}:"
