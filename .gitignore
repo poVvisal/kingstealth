@@ -1,0 +1,16 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Local runtime state & build artifacts
+/data/
+/bin/
+/dist/
+/kingstealth
+coverage.out
+
+# Local agent tooling
+.agents/

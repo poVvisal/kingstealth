@@ -1,0 +1,31 @@
+# Version control & editor metadata
+.git/
+.gitignore
+.gitattributes
+.github/
+.vscode/
+.idea/
+.agents/
+.agent/
+
+# Secrets & environment files (defense in depth)
+.env
+.env.*
+**/.npmrc
+*.pem
+*.key
+*.p12
+*.crt
+
+# Runtime data & local builds
+/data/
+/dist/
+/bin/
+/kingstealth
+
+# Bare-metal scripts & docs not needed in the container image
+*.sh
+*.md
+LICENSE
+compose*.yaml
+docker-compose*.yml

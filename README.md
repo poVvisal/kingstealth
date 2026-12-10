@@ -1,11 +1,80 @@
 
-# 🚀 VLESS + XHTTP + TLS over Cloudflare CDN (AWS + Nginx + Xray-core)
+# 🚀 VLESS + XHTTP + TLS over Cloudflare CDN (Docker + Web Control Plane / AWS EC2)
 
-Lightweight, idempotent automation for deploying a hardened **VLESS over XHTTP + TLS (Port 443)** proxy routed through **Cloudflare Edge (Full Strict)** to an **AWS EC2** origin running **Nginx + Xray-core + TCP BBR**.
+Lightweight, hardened **VLESS over XHTTP + TLS (Port 443)** proxy routed through **Cloudflare Edge** — available both as a **single multi-arch container image with a stealth Web Control Plane** (published to GHCR) and as **idempotent AWS EC2 bare-metal scripts**.
 
 ---
 
-## 📋 Prerequisites
+## 🐳 Container Image & Web Control Plane (GHCR / PaaS / Docker Compose)
+
+KingStealth packages **Xray-core + a zero-buffer HTTP/2 & XHTTP reverse proxy + an embedded Web Control Plane** into a single non-root Alpine image (`linux/amd64` and `linux/arm64`).
+
+### Features Included in the Web Panel
+- **Single-port stealth routing:** `/` returns a `404` decoy (configurable), `${XHTTP_PATH}` relays XHTTP to Xray-core, and `${PANEL_PATH}` serves the login-protected control plane.
+- **User management:** Add, pause/resume, rename, delete users, set optional **data quotas (GB)** and **expiry dates**, and track persistent per-user upload/download traffic via Xray's Stats API.
+- **Instant client import:** Copy `vless://` links, offline SVG **QR codes**, **Base64 subscription URLs** (`/sub/<token>`), and switch between primary + backup **Cloudflare Edge IPs** directly in the UI.
+- **Core VPN & routing settings:** Live-edit domain/SNI, Edge IPs, XHTTP path, decoy mode, optional **SOCKS5 / WARP outbound**, `geoip:private` / BitTorrent / Ads blocking, and Cloudflare Origin TLS certificates (all validated with `xray run -test` before applying).
+- **Diagnostics & backups:** Egress IP test, live filterable Xray/panel logs, read-only Xray `config.json` viewer, and 1-click JSON backup/restore.
+
+### 1. Publish to GitHub Container Registry (`ghcr.io`)
+
+Push this repository to GitHub — the included workflow [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml) runs `go test` and automatically builds & pushes multi-arch images to:
+
+```text
+ghcr.io/povvisal/kingstealth:main
+ghcr.io/povvisal/kingstealth:latest
+ghcr.io/povvisal/kingstealth:vX.Y.Z   # on git tags
+```
+
+> **Tip:** On GitHub, open **Packages → kingstealth → Package settings** and set visibility to **Public** if you want PaaS hosts (Railway, Render, Fly.io, Koyeb, Coolify) to pull the image without configuring a registry token.
+
+### 2. Deploy Mode A — PaaS / Container Hosting (HTTP `$PORT`)
+
+Works out-of-the-box on **Railway, Render, Fly.io, Koyeb, Zeabur, Cloud Run, Coolify**, or any container host that terminates HTTPS on `:443` and forwards HTTP to `$PORT` (`8080`):
+
+1. Deploy image `ghcr.io/povvisal/kingstealth:main`.
+2. Mount a persistent volume at `/data` (preserves users, traffic stats, and credentials across redeploys).
+3. Set environment variables:
+   - `CF_DOMAIN=your-domain.com` *(your Cloudflare proxied domain or PaaS domain)*
+   - `CF_EDGE_IP=172.64.151.167` *(or your preferred Cloudflare clean IP)*
+   - `PANEL_PATH=/panel-your-secret` *(optional; auto-generated and printed in logs if omitted)*
+   - `ADMIN_PASS=your-strong-password` *(optional; auto-generated and printed once in logs if omitted)*
+   - `TLS_MODE=off` *(or leave `auto` with no Origin Cert installed)*
+   - `HEALTH_PATH=/healthz` *(optional — only if your PaaS requires an HTTP health check URL)*
+4. Check container logs for your secret Admin Panel URL and open `https://your-domain.com<PANEL_PATH>/`.
+
+### 3. Deploy Mode B — VPS / EC2 with Docker Compose (HTTPS `:443` Full Strict)
+
+```bash
+cp .env.example .env
+# Edit .env: set CF_DOMAIN, ADMIN_PASS, HOST_BIND=0.0.0.0, HOST_PORT=443, PORT=8443
+# Add CF_CERT_PEM and CF_KEY_PEM (or install them in the Web UI under Configuration → TLS)
+docker compose up -d
+docker compose logs -f kingstealth
+```
+
+### Container Environment Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `CF_DOMAIN` | *(empty)* | Cloudflare domain used as SNI / Host header in client links |
+| `CF_EDGE_IP` | `172.64.151.167` | Primary Cloudflare Edge IP for generated `vless://` links |
+| `XHTTP_PATH` | `/cdn-assets-<rand>` | Secret XHTTP path relayed to Xray-core |
+| `PANEL_PATH` | `/panel-<rand>` | Secret URL prefix for the Web Control Plane |
+| `ADMIN_USER` | `admin` | Web panel admin username |
+| `ADMIN_PASS` | *(auto-generated)* | Admin password (printed once on first boot if unset) |
+| `TLS_MODE` | `auto` | `auto` (TLS if Origin Cert installed, else HTTP), `on`, or `off` |
+| `PORT` | `8080` / `8443` | Container listen port (`8080` HTTP, `8443` TLS) |
+| `CF_CERT_PEM` / `CF_KEY_PEM` | *(empty)* | Optional Cloudflare Origin Cert & Key PEM (`\n` escapes supported) |
+| `CF_CERT_FILE` / `CF_KEY_FILE` | *(empty)* | Alternative file paths for mounted Origin Cert & Key |
+| `CF_ONLY_PROXY` | `false` | Reject non-Cloudflare source IPs (recommended `true` on direct VPS) |
+| `DECOY_MODE` | `404` | Root/unknown path response: `404`, `nginx`, or `blank` |
+| `ENABLE_WARP` / `WARP_PROXY_ADDR` | `false` / `127.0.0.1:40000` | Optional SOCKS5 / Cloudflare WARP outbound proxy |
+| `HEALTH_PATH` | *(disabled)* | Optional HTTP probe path for PaaS platforms (Docker uses built-in `kingstealth healthcheck`) |
+
+---
+
+## 📋 Bare-Metal Prerequisites (AWS EC2 Scripts)
 
 ### AWS EC2
 

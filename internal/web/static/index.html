@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>KingStealth Control Plane</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Auth Gate -->
+  <main id="auth-view" class="auth-shell" hidden>
+    <div class="auth-panel">
+      <div class="brand-lockup">
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2L4 6v6c0 5 3.4 9.6 8 10 4.6-.4 8-5 8-10V6l-8-4z"/>
+          <path d="M9.5 12l1.8 1.8L15 10"/>
+        </svg>
+        <div>
+          <h1 class="auth-title">KingStealth</h1>
+          <p class="auth-subtitle">VLESS + XHTTP Control Plane</p>
+        </div>
+      </div>
+
+      <form id="login-form" class="stack-md" autocomplete="on">
+        <div class="field">
+          <label for="login-username">Username</label>
+          <input id="login-username" name="username" type="text" required autocomplete="username" placeholder="admin" />
+        </div>
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input id="login-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter admin password" />
+        </div>
+        <div id="login-error" class="inline-alert error" role="alert" hidden></div>
+        <button id="login-submit" type="submit" class="btn btn-primary btn-full">Sign in</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- Main App Shell -->
+  <div id="app-shell" class="app-shell" hidden>
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-brand">
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2L4 6v6c0 5 3.4 9.6 8 10 4.6-.4 8-5 8-10V6l-8-4z"/>
+          <path d="M9.5 12l1.8 1.8L15 10"/>
+        </svg>
+        <span class="brand-name">KingStealth</span>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-tab="users" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Users</span>
+        </button>
+        <button class="nav-item" data-tab="settings" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Configuration</span>
+        </button>
+        <button class="nav-item" data-tab="diagnostics" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Diagnostics &amp; Logs</span>
+        </button>
+        <button class="nav-item" data-tab="backup" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Backup &amp; Restore</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="runtime-pill" id="sidebar-xray-state">
+          <span class="dot"></span>
+          <span class="runtime-label">Connecting...</span>
+        </div>
+        <div class="runtime-meta mono" id="sidebar-listener-meta">--</div>
+        <button id="logout-btn" class="btn btn-ghost btn-sm btn-full" type="button">Sign out</button>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="page-title" class="page-title">Users</h1>
+          <span id="domain-badge" class="pill mono">Unconfigured domain</span>
+        </div>
+        <div class="topbar-right">
+          <button id="restart-xray-btn" class="btn btn-secondary btn-sm" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            <span>Reload Xray</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+      <!-- TAB: USERS -->
+      <section id="tab-users" class="tab-panel">
+        <div class="status-strip" id="users-telemetry">
+          <div class="stat-cell">
+            <span class="stat-label">Active users</span>
+            <span class="stat-value tabular" id="stat-users">--</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">Total transfer</span>
+            <span class="stat-value tabular" id="stat-traffic">--</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">XHTTP endpoint</span>
+            <span class="stat-value mono" id="stat-path">--</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">Outbound egress</span>
+            <span class="stat-value" id="stat-outbound">--</span>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <div class="input-with-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="user-search" type="search" placeholder="Filter by label or UUID..." aria-label="Filter users" />
+            </div>
+            <div class="edge-selector">
+              <label for="edge-ip-select">Edge IP</label>
+              <select id="edge-ip-select" aria-label="Cloudflare Edge IP for links"></select>
+              <input id="edge-ip-custom" type="text" placeholder="Custom IP" aria-label="Custom Edge IP" hidden />
+            </div>
+          </div>
+          <div class="toolbar-group">
+            <button id="copy-all-links-btn" class="btn btn-secondary btn-sm" type="button">Copy all links</button>
+            <button id="toggle-add-user-btn" class="btn btn-primary btn-sm" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>Add user</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Inline Add User Drawer -->
+        <form id="add-user-form" class="inline-drawer" hidden>
+          <div class="drawer-header">
+            <h2>New VLESS user</h2>
+            <button id="cancel-add-user-btn" class="btn btn-ghost btn-xs" type="button">Cancel</button>
+          </div>
+          <div class="form-grid-4">
+            <div class="field">
+              <label for="new-user-label">Label</label>
+              <input id="new-user-label" type="text" required maxlength="64" placeholder="alice-phone" />
+            </div>
+            <div class="field">
+              <label for="new-user-uuid">UUID (optional)</label>
+              <input id="new-user-uuid" type="text" class="mono" placeholder="Auto-generated UUIDv4" />
+            </div>
+            <div class="field">
+              <label for="new-user-quota">Data quota (GB)</label>
+              <input id="new-user-quota" type="number" min="0" step="0.5" placeholder="0 = unlimited" />
+            </div>
+            <div class="field">
+              <label for="new-user-expiry">Expires on</label>
+              <input id="new-user-expiry" type="date" />
+            </div>
+          </div>
+          <div class="drawer-footer">
+            <input id="new-user-note" type="text" class="note-input" placeholder="Optional note (device, location...)" />
+            <button id="submit-add-user-btn" type="submit" class="btn btn-primary btn-sm">Create user</button>
+          </div>
+          <div id="add-user-error" class="inline-alert error" hidden></div>
+        </form>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Status</th>
+                <th>Traffic</th>
+                <th>Expiry</th>
+                <th class="col-actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="users-tbody">
+              <tr><td colspan="5" class="skeleton-row">Loading users...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB: CONFIGURATION -->
+      <section id="tab-settings" class="tab-panel" hidden>
+        <form id="settings-form" class="settings-sections">
+          <div class="settings-section">
+            <div class="section-intro">
+              <h2>Cloudflare &amp; client endpoints</h2>
+              <p>Controls the domain SNI/Host and Cloudflare Edge IPs embedded in generated client links and subscriptions.</p>
+            </div>
+            <div class="section-fields">
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="set-cf-domain">Cloudflare domain (SNI / Host)</label>
+                  <input id="set-cf-domain" type="text" placeholder="vpn.example.com" />
+                </div>
+                <div class="field">
+                  <label for="set-cf-edge-ip">Primary Edge IP</label>
+                  <input id="set-cf-edge-ip" type="text" class="mono" placeholder="172.64.151.167" />
+                </div>
+              </div>
+              <div class="field">
+                <label for="set-backup-ips">Backup Edge IPs (comma or newline separated)</label>
+                <textarea id="set-backup-ips" rows="2" class="mono" placeholder="104.16.125.32, 104.18.32.7"></textarea>
+              </div>
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="set-client-port">External client port</label>
+                  <input id="set-client-port" type="number" min="1" max="65535" value="443" />
+                </div>
+                <div class="field">
+                  <label for="set-client-fp">uTLS fingerprint</label>
+                  <select id="set-client-fp">
+                    <option value="chrome">chrome</option>
+                    <option value="firefox">firefox</option>
+                    <option value="safari">safari</option>
+                    <option value="ios">ios</option>
+                    <option value="android">android</option>
+                    <option value="randomized">randomized</option>
+                  </select>
+                </div>
+                <div class="field checkbox-align">
+                  <label class="toggle-label">
+                    <input id="set-client-tls" type="checkbox" />
+                    <span>Require TLS in links</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="section-intro">
+              <h2>XHTTP transport &amp; stealth routing</h2>
+              <p>All traffic shares one port: Xray XHTTP on its secret path, this panel on its secret path, and decoy responses everywhere else.</p>
+            </div>
+            <div class="section-fields">
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="set-xhttp-path">XHTTP path</label>
+                  <div class="input-action-row">
+                    <input id="set-xhttp-path" type="text" class="mono" required />
+                    <button id="randomize-xhttp-btn" type="button" class="btn btn-secondary btn-sm">Randomize</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="set-xhttp-mode">Client XHTTP mode</label>
+                  <select id="set-xhttp-mode">
+                    <option value="packet-up">packet-up (recommended for CDN)</option>
+                    <option value="stream-up">stream-up</option>
+                    <option value="auto">auto</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="set-panel-path">Secret panel path</label>
+                  <input id="set-panel-path" type="text" class="mono" required />
+                </div>
+                <div class="field">
+                  <label for="set-decoy-mode">Root decoy response</label>
+                  <select id="set-decoy-mode">
+                    <option value="404">Empty 404 Not Found</option>
+                    <option value="nginx">Nginx 404 page</option>
+                    <option value="blank">200 Blank page</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="set-health-path">PaaS health probe path (optional)</label>
+                  <input id="set-health-path" type="text" class="mono" placeholder="Disabled (recommended)" />
+                </div>
+              </div>
+              <div class="checkbox-row">
+                <label class="toggle-label">
+                  <input id="set-enable-sub" type="checkbox" />
+                  <span>Enable Base64 subscription links (<code>/sub/&lt;token&gt;</code>)</span>
+                </label>
+                <label class="toggle-label">
+                  <input id="set-cf-only" type="checkbox" />
+                  <span>Restrict origin traffic to Cloudflare IP ranges</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="section-intro">
+              <h2>Outbound egress &amp; routing policy</h2>
+              <p>Route Xray outbound directly or through a local/sidecar SOCKS5 proxy such as Cloudflare WARP.</p>
+            </div>
+            <div class="section-fields">
+              <div class="form-grid-2">
+                <div class="field checkbox-align">
+                  <label class="toggle-label">
+                    <input id="set-enable-warp" type="checkbox" />
+                    <span>Route outbound through SOCKS5 / WARP proxy</span>
+                  </label>
+                </div>
+                <div class="field">
+                  <label for="set-warp-addr">SOCKS5 proxy address</label>
+                  <input id="set-warp-addr" type="text" class="mono" placeholder="warp:1080 or 127.0.0.1:40000" />
+                </div>
+              </div>
+              <div class="form-grid-2">
+                <div class="checkbox-stack">
+                  <label class="toggle-label">
+                    <input id="set-block-private" type="checkbox" />
+                    <span>Block private/LAN destinations (<code>geoip:private</code>)</span>
+                  </label>
+                  <label class="toggle-label">
+                    <input id="set-block-bt" type="checkbox" />
+                    <span>Block BitTorrent protocol</span>
+                  </label>
+                  <label class="toggle-label">
+                    <input id="set-block-ads" type="checkbox" />
+                    <span>Block ad domains (<code>geosite:category-ads-all</code>)</span>
+                  </label>
+                </div>
+                <div class="field">
+                  <label for="set-log-level">Xray log level</label>
+                  <select id="set-log-level">
+                    <option value="warning">warning (default)</option>
+                    <option value="error">error</option>
+                    <option value="info">info</option>
+                    <option value="none">none</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-actions">
+            <div id="settings-error" class="inline-alert error" hidden></div>
+            <button id="save-settings-btn" type="submit" class="btn btn-primary">Validate &amp; apply settings</button>
+          </div>
+        </form>
+
+        <!-- TLS Origin Cert Section -->
+        <div class="settings-section section-divider">
+          <div class="section-intro">
+            <h2>Cloudflare Origin TLS certificate</h2>
+            <p>Optional. Leave empty on PaaS hosts (Railway, Render, Fly.io, Cloud Run) where the platform terminates HTTPS. Install an Origin Cert when running directly on a VPS/EC2 behind Cloudflare Full (Strict).</p>
+          </div>
+          <div class="section-fields">
+            <div id="cert-status-box" class="info-box">No Origin certificate installed (running HTTP mode for PaaS / external proxy).</div>
+            <form id="cert-form" class="stack-sm">
+              <div class="field">
+                <label for="cert-pem">Origin Certificate PEM</label>
+                <textarea id="cert-pem" rows="4" class="mono" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+              </div>
+              <div class="field">
+                <label for="key-pem">Origin Private Key PEM</label>
+                <textarea id="key-pem" rows="4" class="mono" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
+              </div>
+              <div class="row-actions">
+                <button id="save-cert-btn" type="submit" class="btn btn-secondary btn-sm">Verify &amp; install certificate</button>
+                <button id="clear-cert-btn" type="button" class="btn btn-danger-ghost btn-sm">Remove certificate</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Admin Password Section -->
+        <div class="settings-section section-divider">
+          <div class="section-intro">
+            <h2>Admin credentials</h2>
+            <p>Update the panel login username or password. Changing credentials rotates the signing secret and invalidates other sessions.</p>
+          </div>
+          <div class="section-fields">
+            <form id="password-form" class="stack-sm">
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="pw-current">Current password</label>
+                  <input id="pw-current" type="password" required />
+                </div>
+                <div class="field">
+                  <label for="pw-username">Username</label>
+                  <input id="pw-username" type="text" placeholder="admin" />
+                </div>
+                <div class="field">
+                  <label for="pw-new">New password (min 8 chars)</label>
+                  <input id="pw-new" type="password" minlength="8" required />
+                </div>
+              </div>
+              <div class="row-actions">
+                <button id="save-pw-btn" type="submit" class="btn btn-secondary btn-sm">Update credentials</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: DIAGNOSTICS & LOGS -->
+      <section id="tab-diagnostics" class="tab-panel" hidden>
+        <div class="diag-grid">
+          <div class="panel-box">
+            <div class="panel-box-header">
+              <h2>Runtime status</h2>
+              <button id="refresh-diag-btn" class="btn btn-ghost btn-xs" type="button">Refresh</button>
+            </div>
+            <dl class="kv-list" id="diag-kv">
+              <div><dt>Xray-core</dt><dd id="diag-xray-ver">--</dd></div>
+              <div><dt>Process</dt><dd id="diag-xray-pid" class="tabular">--</dd></div>
+              <div><dt>Panel uptime</dt><dd id="diag-uptime" class="tabular">--</dd></div>
+              <div><dt>Listener</dt><dd id="diag-listener" class="mono">--</dd></div>
+              <div><dt>Restarts</dt><dd id="diag-restarts" class="tabular">--</dd></div>
+            </dl>
+            <div id="diag-last-err" class="inline-alert error" hidden></div>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-box-header">
+              <h2>Outbound egress check</h2>
+              <button id="test-egress-btn" class="btn btn-secondary btn-xs" type="button">Test egress IP</button>
+            </div>
+            <p class="muted-note">Verifies whether outbound traffic leaves directly from the host IP or via the configured Cloudflare WARP / SOCKS5 proxy.</p>
+            <dl class="kv-list" id="egress-kv">
+              <div><dt>Mode</dt><dd id="egress-mode" class="mono">--</dd></div>
+              <div><dt>Observed IP</dt><dd id="egress-ip" class="mono">--</dd></div>
+              <div><dt>WARP trace</dt><dd id="egress-warp">--</dd></div>
+              <div><dt>Edge location</dt><dd id="egress-loc">--</dd></div>
+            </dl>
+            <div id="egress-err" class="inline-alert error" hidden></div>
+          </div>
+        </div>
+
+        <div class="log-panel">
+          <div class="log-toolbar">
+            <div class="toolbar-group">
+              <h2>Live logs</h2>
+              <select id="log-filter" aria-label="Filter log source">
+                <option value="all">All sources</option>
+                <option value="xray">xray</option>
+                <option value="manager">manager</option>
+                <option value="panel">panel</option>
+                <option value="proxy">proxy</option>
+              </select>
+            </div>
+            <div class="toolbar-group">
+              <button id="log-pause-btn" class="btn btn-secondary btn-xs" type="button">Pause</button>
+              <button id="log-copy-btn" class="btn btn-secondary btn-xs" type="button">Copy</button>
+            </div>
+          </div>
+          <pre id="log-output" class="log-stream">Waiting for logs...</pre>
+        </div>
+      </section>
+
+      <!-- TAB: BACKUP & RESTORE -->
+      <section id="tab-backup" class="tab-panel" hidden>
+        <div class="diag-grid">
+          <div class="panel-box">
+            <h2>Export configuration</h2>
+            <p class="muted-note">Download a portable backup of all users, UUIDs, traffic totals, quotas, and settings. Useful before migrating container hosts.</p>
+            <div class="row-actions">
+              <button id="download-backup-btn" class="btn btn-primary btn-sm" type="button">Download backup JSON</button>
+              <button id="export-links-txt-btn" class="btn btn-secondary btn-sm" type="button">Download all vless:// links</button>
+            </div>
+          </div>
+
+          <div class="panel-box">
+            <h2>Restore from backup</h2>
+            <p class="muted-note">Import a previously exported KingStealth JSON backup. Config is validated with <code>xray run -test</code> before applying.</p>
+            <div class="row-actions">
+              <label class="btn btn-secondary btn-sm file-btn">
+                <span>Choose backup JSON...</span>
+                <input id="restore-file-input" type="file" accept="application/json,.json" hidden />
+              </label>
+            </div>
+            <div id="restore-status" class="inline-alert" hidden></div>
+          </div>
+        </div>
+
+        <div class="log-panel">
+          <div class="log-toolbar">
+            <h2>Generated Xray config.json (read-only)</h2>
+            <div class="toolbar-group">
+              <button id="refresh-xray-cfg-btn" class="btn btn-ghost btn-xs" type="button">Refresh</button>
+              <button id="copy-xray-cfg-btn" class="btn btn-secondary btn-xs" type="button">Copy JSON</button>
+            </div>
+          </div>
+          <pre id="xray-config-preview" class="log-stream">Loading...</pre>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- QR & Client Config Dialog -->
+  <dialog id="qr-dialog" class="modal">
+    <div class="modal-header">
+      <h2 id="qr-dialog-title">Client import</h2>
+      <button type="button" class="btn btn-ghost btn-xs" data-close-dialog="qr-dialog" aria-label="Close">Close</button>
+    </div>
+    <div class="modal-body qr-layout">
+      <div id="qr-svg-wrap" class="qr-box"></div>
+      <div class="qr-details">
+        <div class="field">
+          <label for="qr-edge-select">Cloudflare Edge IP</label>
+          <select id="qr-edge-select"></select>
+        </div>
+        <div class="field">
+          <label for="qr-vless-uri">Import URL (v2rayNG / v2rayN / NekoBox / Streisand)</label>
+          <textarea id="qr-vless-uri" rows="3" class="mono" readonly></textarea>
+        </div>
+        <div class="row-actions">
+          <button id="qr-copy-link-btn" type="button" class="btn btn-primary btn-sm">Copy vless:// link</button>
+          <button id="qr-copy-sub-btn" type="button" class="btn btn-secondary btn-sm">Copy subscription URL</button>
+        </div>
+        <dl class="kv-list compact" id="qr-manual-kv"></dl>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Edit User Dialog -->
+  <dialog id="edit-user-dialog" class="modal">
+    <div class="modal-header">
+      <h2>Edit user</h2>
+      <button type="button" class="btn btn-ghost btn-xs" data-close-dialog="edit-user-dialog">Close</button>
+    </div>
+    <form id="edit-user-form" class="modal-body stack-sm">
+      <input id="edit-user-id" type="hidden" />
+      <div class="field">
+        <label for="edit-user-label">Label</label>
+        <input id="edit-user-label" type="text" required maxlength="64" />
+      </div>
+      <div class="form-grid-2">
+        <div class="field">
+          <label for="edit-user-quota">Data quota (GB, 0 = unlimited)</label>
+          <input id="edit-user-quota" type="number" min="0" step="0.5" />
+        </div>
+        <div class="field">
+          <label for="edit-user-expiry">Expires on (leave empty for none)</label>
+          <input id="edit-user-expiry" type="date" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="edit-user-note">Note</label>
+        <input id="edit-user-note" type="text" />
+      </div>
+      <div class="row-actions between">
+        <div class="row-actions">
+          <button id="edit-reset-stats-btn" type="button" class="btn btn-secondary btn-sm">Reset traffic</button>
+          <button id="edit-rotate-sub-btn" type="button" class="btn btn-secondary btn-sm">Rotate sub link</button>
+        </div>
+        <button id="edit-user-save-btn" type="submit" class="btn btn-primary btn-sm">Save changes</button>
+      </div>
+      <div id="edit-user-error" class="inline-alert error" hidden></div>
+    </form>
+  </dialog>
+
+  <script src="./qr.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

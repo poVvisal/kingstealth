@@ -1,0 +1,44 @@
+services:
+  kingstealth:
+    # Build locally, or comment out `build:` and pull your published GHCR image:
+    # image: ghcr.io/povvisal/kingstealth:main
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    ports:
+      # Defaults to loopback for safe local testing; set HOST_BIND=0.0.0.0 and HOST_PORT=443 on a VPS
+      - "${HOST_BIND:-127.0.0.1}:${HOST_PORT:-8080}:${PORT:-8080}"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATA_DIR: /data
+      PORT: ${PORT:-8080}
+      TLS_MODE: ${TLS_MODE:-auto}
+      CF_DOMAIN: ${CF_DOMAIN:-}
+      CF_EDGE_IP: ${CF_EDGE_IP:-172.64.151.167}
+      XHTTP_PATH: ${XHTTP_PATH:-}
+      PANEL_PATH: ${PANEL_PATH:-}
+      DECOY_MODE: ${DECOY_MODE:-404}
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASS: ${ADMIN_PASS:-}
+      CF_ONLY_PROXY: ${CF_ONLY_PROXY:-false}
+      HEALTH_PATH: ${HEALTH_PATH:-}
+      ENABLE_WARP: ${ENABLE_WARP:-false}
+      WARP_PROXY_ADDR: ${WARP_PROXY_ADDR:-127.0.0.1:40000}
+    volumes:
+      - kingstealth_data:/data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/kingstealth", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  kingstealth_data:
