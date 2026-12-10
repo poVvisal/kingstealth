@@ -80,6 +80,15 @@ if [[ -e /usr/local/bin/vless-cf-ddns ]] \
   DDNS_PRESENT=true
 fi
 
+HY2_PRESENT=false
+if [[ -e /usr/local/bin/hysteria ]] \
+  || [[ -e /usr/local/bin/vless-hysteria2 ]] \
+  || [[ -d /etc/hysteria ]] \
+  || [[ -f /etc/systemd/system/kingstealth-hysteria2.service ]] \
+  || (command -v ufw >/dev/null 2>&1 && $SUDO ufw status numbered 2>/dev/null | grep -q '# kingstealth-hysteria2'); then
+  HY2_PRESENT=true
+fi
+
 echo
 echo "=============================================================="
 echo -e "${YELLOW} VLESS + XHTTP + Nginx Uninstaller${NC}"
@@ -98,10 +107,13 @@ fi
 if [[ "$DDNS_PRESENT" == true ]]; then
   echo "   - Cloudflare Auto-DDNS (kingstealth-ddns.{service,timer}, cf-ddns.env)"
 fi
+if [[ "$HY2_PRESENT" == true ]]; then
+  echo "   - Hysteria2 (kingstealth-hysteria2.service, /etc/hysteria, UDP 53 UFW rule)"
+fi
 echo "   - Nginx config: /etc/nginx/sites-{available,enabled}/vless-xhttp.conf"
 echo "   - Cloudflare Origin Certs: /etc/ssl/cloudflare"
-echo "   - BBR sysctl drop-in: /etc/sysctl.d/99-vless-bbr.conf"
-echo "   - Helpers: /usr/local/bin/{kingstealth,vless-add-user,vless-del-user,vless-cf-firewall,vless-cf-ddns,vless-dns-tunnel}"
+echo "   - BBR & UDP sysctl drop-ins: /etc/sysctl.d/99-{vless-bbr,kingstealth-udp}.conf"
+echo "   - Helpers: /usr/local/bin/{kingstealth,vless-add-user,vless-del-user,vless-cf-firewall,vless-cf-ddns,vless-dns-tunnel,vless-hysteria2}"
 echo "   - Saved state directory: ~/.vless-config"
 echo
 echo " Shared apt packages (nginx, curl, jq, openssl, uuid-runtime, qrencode, ufw)"
@@ -225,6 +237,23 @@ if [[ "$DDNS_PRESENT" == true ]]; then
   ok "Cloudflare Auto-DDNS removed."
 fi
 
+# ---------- 1e. stop & remove Hysteria2 (if installed) -----------------------
+if [[ "$HY2_PRESENT" == true ]]; then
+  info "Removing Hysteria2..."
+  if [[ -x /usr/local/bin/vless-hysteria2 ]]; then
+    $SUDO /usr/local/bin/vless-hysteria2 --remove || true
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    $SUDO systemctl disable --now kingstealth-hysteria2 >/dev/null 2>&1 || true
+  fi
+  $SUDO rm -rf /etc/hysteria /usr/local/bin/hysteria /usr/local/bin/vless-hysteria2 /etc/systemd/system/kingstealth-hysteria2.service
+  if command -v systemctl >/dev/null 2>&1; then
+    $SUDO systemctl daemon-reload || true
+    $SUDO systemctl reset-failed kingstealth-hysteria2 2>/dev/null || true
+  fi
+  ok "Hysteria2 removed."
+fi
+
 # ---------- 2. remove Nginx vhost & certs ------------------------------------
 $SUDO rm -f /etc/nginx/sites-enabled/vless-xhttp.conf /etc/nginx/sites-available/vless-xhttp.conf
 if command -v nginx >/dev/null 2>&1 && systemctl is-active --quiet nginx 2>/dev/null; then
@@ -268,13 +297,13 @@ if [[ "$CF_FW_PRESENT" == true ]]; then
   ok "Cloudflare firewall rules and timer removed."
 fi
 
-if [[ -f /etc/sysctl.d/99-vless-bbr.conf ]]; then
-  $SUDO rm -f /etc/sysctl.d/99-vless-bbr.conf
+if [[ -f /etc/sysctl.d/99-vless-bbr.conf || -f /etc/sysctl.d/99-kingstealth-udp.conf ]]; then
+  $SUDO rm -f /etc/sysctl.d/99-vless-bbr.conf /etc/sysctl.d/99-kingstealth-udp.conf
   $SUDO sysctl --system >/dev/null 2>&1 || true
-  ok "Removed BBR sysctl config."
+  ok "Removed BBR/UDP sysctl configs."
 fi
 
-for bin in /usr/local/bin/kingstealth /usr/local/bin/vless-add-user /usr/local/bin/vless-del-user /usr/local/bin/vless-cf-firewall /usr/local/bin/vless-cf-ddns /usr/local/bin/vless-dns-tunnel; do
+for bin in /usr/local/bin/kingstealth /usr/local/bin/vless-add-user /usr/local/bin/vless-del-user /usr/local/bin/vless-cf-firewall /usr/local/bin/vless-cf-ddns /usr/local/bin/vless-dns-tunnel /usr/local/bin/vless-hysteria2; do
   if [[ -e "$bin" || -L "$bin" ]]; then
     $SUDO rm -f "$bin"
     ok "Removed $bin."

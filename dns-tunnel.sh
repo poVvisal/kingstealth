@@ -473,6 +473,16 @@ fi
 [[ -n "${DNS_LISTEN_HOST:-}" ]] \
   || die "Could not detect primary IPv4 address. Pass --listen-host <IP>."
 
+# Auto-stop Hysteria2 if it is currently occupying the same UDP port
+if systemctl is-active --quiet kingstealth-hysteria2 2>/dev/null; then
+  if command -v ss >/dev/null 2>&1 && ss -H -ulnp 2>/dev/null | grep -q ":${DNS_LISTEN_PORT} .*hysteria"; then
+    info "Stopping Hysteria2 (kingstealth-hysteria2) to free UDP port ${DNS_LISTEN_PORT} for Slipstream..."
+    $SUDO systemctl stop kingstealth-hysteria2 || true
+    $SUDO systemctl disable kingstealth-hysteria2 >/dev/null 2>&1 || true
+    ok "Hysteria2 stopped cleanly."
+  fi
+fi
+
 # Check for UDP port conflict on the exact bind IP
 if command -v ss >/dev/null 2>&1; then
   CONFLICT="$(ss -H -ulnp 2>/dev/null | awk -v host="$DNS_LISTEN_HOST" -v port="$DNS_LISTEN_PORT" '
@@ -485,6 +495,15 @@ if command -v ss >/dev/null 2>&1; then
     die "Free UDP port ${DNS_LISTEN_PORT} or pass --port / --listen-host before continuing."
   fi
 fi
+
+# 1b. Tune kernel UDP socket buffers (8 MB) for QUIC-over-DNS throughput
+info "Tuning kernel UDP socket buffers (8 MB)..."
+$SUDO tee /etc/sysctl.d/99-kingstealth-udp.conf >/dev/null <<'EOF'
+net.core.rmem_max=8388608
+net.core.wmem_max=8388608
+EOF
+$SUDO sysctl --system >/dev/null 2>&1 || warn "Could not reload sysctl UDP buffer settings."
+ok "UDP socket buffers set to 8 MB."
 
 # 2. Install slipstream-server binary
 install_slipstream_binary
@@ -645,7 +664,7 @@ else
 fi
 echo
 echo "------------------- SLIPNET CLIENT CONFIG --------------------"
-echo " Profile Name     : ${PROFILE_NAME:-King-Smart-SG}"
+echo " Profile Name     : ${PROFILE_NAME:-King-Green-SG}"
 echo " Transport        : Slipstream (QUIC-over-DNS)"
 echo " Domain           : ${DNS_TUNNEL_DOMAIN}"
 echo " Resolver / Host  : 8.8.8.8:53  (or direct: ${PUBIP}:${DNS_LISTEN_PORT})"
